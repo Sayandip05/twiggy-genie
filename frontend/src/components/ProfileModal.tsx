@@ -125,12 +125,12 @@ export function ProfileModal({ open, onClose, user, onAuthChange }: ProfileModal
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/20 p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/20 p-3 backdrop-blur-xs sm:p-6"
       role="dialog"
       aria-modal="true"
       aria-label={user ? "Profile and food preferences" : "Sign in to Twiggy Genie"}
     >
-      <div className="genie-card relative w-full max-w-md rounded-3xl p-6 text-[#333137]">
+      <div className="genie-card relative max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-3xl p-5 text-[#333137] sm:p-6 lg:max-w-lg">
         <button
           type="button"
           onClick={onClose}
@@ -235,7 +235,7 @@ export function ProfileModal({ open, onClose, user, onAuthChange }: ProfileModal
               </div>
 
               {mode === "signup" && (
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
                     <label className="mb-1 block text-xs font-medium text-[#66616a]">
                       City
@@ -290,7 +290,7 @@ export function ProfileModal({ open, onClose, user, onAuthChange }: ProfileModal
           </>
         ) : (
           <form onSubmit={handleProfileSave} className="space-y-3">
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
                 <label className="mb-1 block text-xs font-medium text-[#66616a]">
                   Name
@@ -317,7 +317,7 @@ export function ProfileModal({ open, onClose, user, onAuthChange }: ProfileModal
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
                 <label className="mb-1 block text-xs font-medium text-[#66616a]">
                   City

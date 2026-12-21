@@ -107,27 +107,28 @@ export default function App() {
   const displayName = user?.full_name?.trim().split(" ")[0] || "there";
 
   return (
-    <div className="genie-canvas relative flex h-full w-full flex-col overflow-hidden text-[#37353b]">
+    <div className="genie-canvas relative flex h-dvh w-full flex-col overflow-hidden text-[#37353b]">
       {/* Top floating bar */}
-      <header className="relative z-10 flex items-center justify-between px-5 py-4 sm:px-7 sm:py-5">
+      <header className="relative z-10 flex w-full items-center justify-between px-4 pt-[max(0.9rem,env(safe-area-inset-top))] pb-3 sm:px-6 md:px-8 xl:px-10 xl:py-5">
         <div className="flex items-center gap-2.5">
-          <div className="genie-squircle-sm flex h-9 w-9 items-center justify-center rounded-[11px] text-white">
-            <GenieMark className="h-5 w-5" />
+          <div className="genie-squircle-sm flex h-9 w-9 items-center justify-center rounded-[11px] text-white md:h-10 md:w-10">
+            <GenieMark className="h-5 w-5 md:h-[22px] md:w-[22px]" />
           </div>
-          <span className="text-[17px] font-semibold tracking-tight text-[#2f2d33]">
+          <span className="text-[16px] font-semibold tracking-tight text-[#2f2d33] md:text-[18px]">
             Twiggy Genie
           </span>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2 sm:gap-2.5">
           {messages.length > 0 && (
             <button
               type="button"
               onClick={() => setMessages([])}
-              className="hidden items-center gap-1.5 rounded-full bg-white/65 px-3 py-1.5 text-xs font-medium text-[#5c5761] shadow-xs backdrop-blur-md transition hover:bg-white/90 sm:flex"
+              className="flex items-center gap-1.5 rounded-full bg-white/65 px-3 py-1.5 text-xs font-medium text-[#5c5761] shadow-xs backdrop-blur-md transition hover:bg-white/90"
+              aria-label="Start new chat"
             >
               <RotateCcw className="h-3.5 w-3.5" />
-              New chat
+              <span className="hidden sm:inline">New chat</span>
             </button>
           )}
 
@@ -142,10 +143,21 @@ export default function App() {
             </button>
           )}
 
+          {/* Compact cart toggle for phones & tablets (desktop uses bottom-left floating toggle) */}
+          <button
+            type="button"
+            onClick={() => setCartOpen(true)}
+            className="flex h-9 w-9 items-center justify-center rounded-full border border-white/80 bg-[#ebe7ed]/80 text-[#6d6770] shadow-xs backdrop-blur-md transition hover:bg-white lg:hidden"
+            aria-label="Open cart panel"
+            title="Open live cart"
+          >
+            <PanelLeft className="h-[17px] w-[17px]" strokeWidth={1.75} />
+          </button>
+
           <button
             type="button"
             onClick={() => setProfileOpen(true)}
-            className="flex h-9 w-9 items-center justify-center rounded-full border border-white/80 bg-[#ebe7ed]/80 text-[#6d6770] shadow-xs backdrop-blur-md transition hover:bg-white"
+            className="flex h-9 w-9 items-center justify-center rounded-full border border-white/80 bg-[#ebe7ed]/80 text-[#6d6770] shadow-xs backdrop-blur-md transition hover:bg-white md:h-10 md:w-10"
             aria-label={user ? "Open profile" : "Sign in"}
             title={user ? `${user.email} — Preferences` : "Sign in / Create account"}
           >
@@ -154,30 +166,30 @@ export default function App() {
         </div>
       </header>
 
-      {/* Main area: hero empty state or active chat thread */}
-      <main className="relative z-10 flex min-h-0 flex-1 flex-col items-center px-4">
+      {/* Main area: scrollable on short screens/landscape tablets so nothing ever clips */}
+      <main className="relative z-10 flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-4 sm:px-6 md:px-8">
         {messages.length === 0 ? (
-          <div className="flex w-full max-w-xl flex-1 flex-col items-center justify-between pt-8 pb-6 sm:pt-14 sm:pb-8">
-            {/* Hero greeting matching reference proportions */}
-            <div className="flex flex-col items-center text-center">
-              <div className="genie-squircle mb-6 flex h-[74px] w-[74px] items-center justify-center rounded-[22px] text-white">
-                <GenieMark className="h-10 w-10" />
+          <div className="mx-auto flex w-full max-w-xl flex-1 flex-col items-center justify-between gap-8 py-6 sm:py-8 md:max-w-2xl md:py-10 lg:py-12 xl:max-w-3xl 2xl:max-w-4xl">
+            {/* Hero greeting with fluid typography for phone -> tablet -> big laptop */}
+            <div className="my-auto flex flex-col items-center text-center">
+              <div className="genie-squircle mb-5 flex h-16 w-16 items-center justify-center rounded-[20px] text-white sm:mb-6 sm:h-[74px] sm:w-[74px] sm:rounded-[22px] xl:h-20 xl:w-20 xl:rounded-[24px]">
+                <GenieMark className="h-9 w-9 sm:h-10 sm:w-10 xl:h-11 xl:w-11" />
               </div>
 
-              <p className="text-[28px] font-medium leading-tight tracking-tight text-[#a09aa1] sm:text-[34px]">
+              <p className="genie-hero-greeting font-medium leading-tight tracking-tight text-[#a09aa1]">
                 Hi, {displayName}
               </p>
-              <h1 className="mt-1 text-[28px] font-bold leading-tight tracking-[-0.025em] text-[#353339] sm:text-[36px]">
+              <h1 className="genie-hero-title mt-1 font-bold leading-tight tracking-[-0.025em] text-[#353339]">
                 What are you craving today?
               </h1>
-              <p className="mt-3 max-w-md text-[13.5px] leading-relaxed text-[#8d878f] sm:text-[14px]">
+              <p className="mt-3 max-w-sm text-[13px] leading-relaxed text-[#8d878f] sm:max-w-md sm:text-[14px] xl:max-w-lg xl:text-[15px]">
                 Ready to find, filter, and safely order food across 6 cities.
                 Your diet and allergen guardrails are always enforced in code.
               </p>
             </div>
 
-            {/* 3 floating suggestion cards */}
-            <div className="mt-10 grid w-full grid-cols-1 gap-3.5 sm:grid-cols-3">
+            {/* 3 suggestion cards: stacked compact rows on phones, 3 balanced columns on tablet+ */}
+            <div className="grid w-full grid-cols-1 gap-2.5 sm:grid-cols-3 sm:gap-3.5 md:gap-4 xl:gap-5">
               {SUGGESTION_CARDS.map((card) => {
                 const Icon = card.icon;
                 return (
@@ -185,22 +197,26 @@ export default function App() {
                     key={card.id}
                     type="button"
                     onClick={() => submitMessage(card.prompt)}
-                    className="genie-card group flex flex-col items-start rounded-[22px] p-4 text-left transition duration-200 hover:-translate-y-0.5"
+                    className="genie-card group flex flex-row items-center gap-3.5 rounded-[20px] p-3.5 text-left transition duration-200 hover:-translate-y-0.5 sm:flex-col sm:items-start sm:gap-0 sm:rounded-[22px] sm:p-4 md:p-5"
                   >
-                    <div className="genie-squircle-sm mb-5 flex h-11 w-11 items-center justify-center rounded-[14px] text-white transition group-hover:scale-[1.03]">
+                    <div className="genie-squircle-sm flex h-10 w-10 shrink-0 items-center justify-center rounded-[13px] text-white transition group-hover:scale-[1.03] sm:mb-5 sm:h-11 sm:w-11 sm:rounded-[14px] xl:mb-6 xl:h-12 xl:w-12">
                       <Icon className="h-5 w-5" strokeWidth={1.8} />
                     </div>
-                    <p className="text-[14.5px] font-semibold leading-snug text-[#2f2d33]">
-                      {card.title}
-                    </p>
-                    <p className="mt-1 text-[11.5px] text-[#9b959d]">{card.subtitle}</p>
+                    <div className="min-w-0">
+                      <p className="text-[14px] font-semibold leading-snug text-[#2f2d33] sm:text-[14.5px] xl:text-[15.5px]">
+                        {card.title}
+                      </p>
+                      <p className="mt-0.5 text-[11.5px] text-[#9b959d] sm:mt-1 xl:text-[12.5px]">
+                        {card.subtitle}
+                      </p>
+                    </div>
                   </button>
                 );
               })}
             </div>
           </div>
         ) : (
-          <div className="w-full max-w-2xl flex-1 overflow-y-auto py-4 pr-1">
+          <div className="mx-auto w-full max-w-2xl flex-1 py-4 lg:max-w-3xl xl:max-w-4xl">
             <div className="space-y-4 pb-4">
               {messages.map((msg) => (
                 <div
@@ -208,15 +224,15 @@ export default function App() {
                   className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}
                 >
                   {msg.role === "user" ? (
-                    <div className="max-w-[82%] rounded-2xl rounded-br-md bg-[#37353b] px-4 py-2.5 text-[14px] leading-relaxed text-white shadow-sm">
+                    <div className="max-w-[85%] rounded-2xl rounded-br-md bg-[#37353b] px-4 py-2.5 text-[14px] leading-relaxed text-white shadow-sm sm:max-w-[78%] md:text-[15px]">
                       <p>{msg.content}</p>
                     </div>
                   ) : (
-                    <div className="flex max-w-[86%] items-start gap-2.5">
+                    <div className="flex max-w-[90%] items-start gap-2.5 sm:max-w-[82%]">
                       <div className="genie-squircle-sm mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] text-white">
                         <GenieMark className="h-4 w-4" />
                       </div>
-                      <div className="genie-card rounded-2xl rounded-tl-md px-4 py-3 text-[14px] leading-relaxed text-[#353339]">
+                      <div className="genie-card rounded-2xl rounded-tl-md px-4 py-3 text-[14px] leading-relaxed text-[#353339] md:text-[15px]">
                         <p>{msg.content}</p>
                         {msg.note && (
                           <p className="mt-2 text-[11px] font-medium text-[#9a949d]">{msg.note}</p>
@@ -233,23 +249,23 @@ export default function App() {
       </main>
 
       {/* Bottom floating composer bar */}
-      <footer className="relative z-10 px-4 pt-2 pb-5 sm:px-6 sm:pb-6">
-        <div className="relative mx-auto flex w-full max-w-2xl items-center justify-center gap-2.5">
+      <footer className="relative z-10 px-4 pt-2 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6 md:px-8 md:pb-6">
+        <div className="mx-auto flex w-full max-w-2xl items-center justify-center gap-2 sm:gap-2.5 lg:max-w-3xl xl:max-w-4xl">
           {/* Dark circular settings button */}
           <button
             type="button"
             onClick={() => setProfileOpen(true)}
-            className="genie-squircle-sm flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-white transition hover:scale-[1.03]"
+            className="genie-squircle-sm flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white transition hover:scale-[1.03] sm:h-12 sm:w-12"
             aria-label="Food preferences and guardrails"
             title="Diet, allergens & budget"
           >
-            <Settings className="h-[19px] w-[19px]" strokeWidth={1.75} />
+            <Settings className="h-[18px] w-[18px] sm:h-[19px] sm:w-[19px]" strokeWidth={1.75} />
           </button>
 
           {/* Main glass pill input */}
           <form
             onSubmit={handleFormSubmit}
-            className="genie-composer flex h-12 flex-1 items-center gap-2 rounded-full pl-4 pr-1.5"
+            className="genie-composer flex h-11 flex-1 items-center gap-1.5 rounded-full pl-3.5 pr-1.5 sm:h-12 sm:gap-2 sm:pl-4 md:h-[52px]"
           >
             <button
               type="button"
@@ -266,13 +282,13 @@ export default function App() {
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               placeholder="Ask Twiggy Genie anything..."
-              className="min-w-0 flex-1 bg-transparent text-[14px] text-[#333137] placeholder-[#a09aa2] outline-none"
+              className="min-w-0 flex-1 bg-transparent text-[13.5px] text-[#333137] placeholder-[#a09aa2] outline-none sm:text-[14px] md:text-[15px]"
             />
 
             <button
               type="submit"
               disabled={!draft.trim()}
-              className="genie-send-btn flex h-9 shrink-0 items-center gap-1 rounded-full px-4 text-[13px] font-semibold text-white transition"
+              className="genie-send-btn flex h-8 shrink-0 items-center gap-1 rounded-full px-3.5 text-[12.5px] font-semibold text-white transition sm:h-9 sm:px-4 sm:text-[13px] md:h-10 md:px-5"
             >
               <span>Send</span>
               <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={2.2} />
@@ -280,11 +296,11 @@ export default function App() {
           </form>
         </div>
 
-        {/* Bottom-left standalone panel toggle matching reference */}
+        {/* Bottom-left standalone panel toggle on desktop+ (never overlaps composer on tablets!) */}
         <button
           type="button"
           onClick={() => setCartOpen(true)}
-          className="genie-card fixed bottom-5 left-5 z-20 hidden h-11 w-11 items-center justify-center rounded-full text-[#6f6973] transition hover:text-[#2f2d33] sm:flex"
+          className="genie-card fixed bottom-6 left-6 z-20 hidden h-11 w-11 items-center justify-center rounded-full text-[#6f6973] transition hover:text-[#2f2d33] lg:flex xl:left-8"
           aria-label="Toggle cart panel"
           title="Open live cart"
         >

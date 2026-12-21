@@ -17,7 +17,7 @@ export function CartDrawer({ open, onClose }: CartDrawerProps) {
         className="flex-1 bg-black/15 backdrop-blur-[2px]"
         aria-label="Close cart panel"
       />
-      <aside className="genie-card relative flex h-full w-full max-w-sm flex-col rounded-l-3xl p-6 text-[#333137]">
+      <aside className="genie-card relative flex h-full w-[92vw] max-w-sm flex-col rounded-l-3xl p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] text-[#333137] sm:p-6 md:max-w-md">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <div className="genie-squircle-sm flex h-9 w-9 items-center justify-center rounded-xl text-white">
