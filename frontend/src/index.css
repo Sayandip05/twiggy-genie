@@ -1,0 +1,84 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light;
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+/* Soft pastel mesh gradient matching the reference chat UI */
+.genie-canvas {
+  background-color: #f6f3f7;
+  background-image:
+    radial-gradient(ellipse 68% 58% at 10% 8%, rgba(226, 232, 250, 0.92) 0%, transparent 62%),
+    radial-gradient(ellipse 64% 60% at 88% 48%, rgba(242, 218, 235, 0.78) 0%, transparent 60%),
+    radial-gradient(ellipse 72% 55% at 18% 92%, rgba(247, 229, 213, 0.85) 0%, transparent 62%),
+    radial-gradient(ellipse 52% 48% at 58% 18%, rgba(248, 244, 250, 0.9) 0%, transparent 60%);
+}
+
+/* Dark charcoal squircle badge with subtle top highlight */
+.genie-squircle {
+  background: linear-gradient(160deg, #4b494e 0%, #37353b 100%);
+  box-shadow:
+    0 12px 24px -10px rgba(45, 42, 48, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.2);
+}
+
+.genie-squircle-sm {
+  background: linear-gradient(160deg, #4b494e 0%, #37353b 100%);
+  box-shadow:
+    0 6px 14px -6px rgba(45, 42, 48, 0.38),
+    inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+
+/* Soft floating white glass card */
+.genie-card {
+  background: rgba(255, 255, 255, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.92);
+  box-shadow:
+    0 10px 30px -16px rgba(68, 58, 76, 0.18),
+    0 2px 6px -2px rgba(68, 58, 76, 0.05);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+
+.genie-card:hover {
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow:
+    0 16px 34px -16px rgba(68, 58, 76, 0.24),
+    0 3px 10px -2px rgba(68, 58, 76, 0.06);
+}
+
+/* Composer pill bar */
+.genie-composer {
+  background: rgba(255, 255, 255, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.96);
+  box-shadow:
+    0 12px 32px -12px rgba(64, 54, 72, 0.18),
+    0 2px 6px rgba(64, 54, 72, 0.04);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+
+/* Warm terracotta-peach send button matching reference */
+.genie-send-btn {
+  background: linear-gradient(135deg, #e7a089 0%, #dc8970 100%);
+  box-shadow: 0 6px 14px -6px rgba(210, 118, 92, 0.55);
+}
+
+.genie-send-btn:hover:not(:disabled) {
+  background: linear-gradient(135deg, #e3947b 0%, #d47b61 100%);
+}
+
+.genie-send-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
