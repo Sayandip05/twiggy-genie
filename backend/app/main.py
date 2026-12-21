@@ -8,6 +8,9 @@ from app.core.config import get_settings
 from app.core.errors import AppError
 from app.core.logging import configure_logging
 from app.modules.auth.router import router as auth_router
+from app.modules.cart.router import router as cart_router
+from app.modules.catalog.router import router as catalog_router
+from app.modules.orders.router import router as orders_router
 from app.modules.profile.router import router as profile_router
 
 
@@ -42,6 +45,9 @@ def create_app() -> FastAPI:
 
     app.include_router(auth_router)
     app.include_router(profile_router)
+    app.include_router(catalog_router)
+    app.include_router(cart_router)
+    app.include_router(orders_router)
 
     return app
 

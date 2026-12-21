@@ -64,8 +64,8 @@ ARCHITECTURE.md
 ## Feature Status
 
 ### Mandatory
-- [ ] **M1** Auth and profile (signup/login, address, diet, allergens, default budget, per-user isolation)
-- [ ] **M2** Commerce API (filters, distance-based ETA, menus, carts, order simulator, closed-restaurant blocking)
+- [x] **M1** Auth and profile (signup/login, address, diet, allergens, default budget, per-user isolation)
+- [x] **M2** Commerce API (filters, distance-based ETA, menus, carts, order simulator, closed-restaurant blocking)
 - [ ] **M3** Remote MCP server (`/mcp`, typed schemas, per-user auth, DB-backed single-use confirmation ID)
 - [ ] **M4** Genie agent (multi-turn edits, clarifying questions, preview + explicit "yes" before ordering)
 - [ ] **M5** Guardrails in code (allergen & diet checks at add/preview/place, >₹2,000 re-confirmation, prompt-injection defense)

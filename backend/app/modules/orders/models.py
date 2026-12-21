@@ -119,7 +119,7 @@ class Order(Base):
         back_populates="order", cascade="all, delete-orphan"
     )
     events: Mapped[list["OrderEvent"]] = relationship(
-        back_populates="order", cascade="all, delete-orphan", order_by="OrderEvent.created_at"
+        back_populates="order", cascade="all, delete-orphan", order_by="OrderEvent.id"
     )
 
 
