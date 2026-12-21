@@ -4,7 +4,7 @@
 Food ordering through AI assistants. Three pieces: a commerce API, a remote MCP server at `/mcp`, and Genie, a web chat agent that uses the same MCP tools. Deadline: 27 Dec 2026, 11:59 PM IST. The full brief is in `docs/PROBLEM.md`. It wins over anything here.
 
 ## Stack
-- Backend: Python, FastAPI, Pydantic v2, SQLAlchemy 2, Alembic, PostgreSQL (Supabase SQL)
+- Backend: Python, FastAPI, Pydantic v2, SQLAlchemy 2, Alembic, PostgreSQL (NeonDB)
 - MCP: official Python SDK 2.x (`mcp>=2,<3`, `MCPServer`). Do NOT use the old `FastMCP` import. Check current docs before writing MCP code.
 - Agent: LangGraph, Groq (tool calling)
 - Web: React (Vite), TypeScript, Tailwind

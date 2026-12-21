@@ -23,10 +23,10 @@ class Settings(BaseSettings):
     api_port: int = 8000
     log_level: str = "INFO"
 
-    # Database (Supabase PostgreSQL connection string)
+    # Database (NeonDB PostgreSQL connection string)
     database_url: str = Field(
         default="sqlite:///./twiggy_dev.db",
-        description="SQLAlchemy DB URL (PostgreSQL via psycopg3 in prod/Supabase).",
+        description="SQLAlchemy DB URL (PostgreSQL via psycopg3 in prod/NeonDB).",
     )
 
     # Auth & tokens

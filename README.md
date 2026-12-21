@@ -13,7 +13,7 @@ Twiggy Genie consists of three pieces:
 
 ## Tech Stack
 
-- **Backend:** Python, FastAPI, Pydantic v2, SQLAlchemy 2, Alembic, PostgreSQL (Supabase SQL)
+- **Backend:** Python, FastAPI, Pydantic v2, SQLAlchemy 2, Alembic, PostgreSQL (NeonDB)
 - **MCP:** Official Python SDK 2.x (`mcp>=2,<3`, `MCPServer`, Streamable HTTP at `/mcp`)
 - **Agent:** LangGraph + tool-calling LLM
 - **Web:** React, TypeScript, Tailwind CSS
