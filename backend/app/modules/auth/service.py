@@ -224,6 +224,10 @@ def authenticate_token(db: Session, raw_token: str) -> User:
     return user
 
 
+def get_user_by_id(db: Session, user_id: str) -> User | None:
+    return repository.get_user_by_id(db, user_id)
+
+
 def update_user_profile(db: Session, user: User, updates: dict[str, Any]) -> User:
     """Persist validated profile updates for the authenticated user."""
     if "city" in updates and ("lat" not in updates or "lng" not in updates):

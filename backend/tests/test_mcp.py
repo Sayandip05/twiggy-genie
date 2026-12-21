@@ -1,0 +1,258 @@
+"""End-to-end tests for the remote /mcp server using the official MCP SDK 2.x client."""
+
+import json
+import socket
+import threading
+import time
+from pathlib import Path
+
+import httpx
+import pytest
+import uvicorn
+from mcp.client.session import ClientSession
+from mcp.client.streamable_http import create_mcp_http_client, streamable_http_client
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import sessionmaker
+
+from app.core.database import get_db, get_session_factory
+from app.core.models import Base, Dish, Restaurant
+from app.main import create_app
+from app.mcp.server import set_session_factory_getter
+from scripts.seed import seed_catalog
+
+EXPECTED_TOOLS = {
+    "search_restaurants",
+    "get_menu",
+    "add_to_cart",
+    "view_cart",
+    "preview_order",
+    "place_order",
+    "track_order",
+    "cancel_order",
+}
+
+
+def _free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+@pytest.fixture
+def live_mcp_server(tmp_path: Path):
+    db_file = tmp_path / "test_mcp.db"
+    engine = create_engine(
+        f"sqlite:///{db_file}",
+        connect_args={"check_same_thread": False},
+    )
+    Base.metadata.create_all(engine)
+    session_factory = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    with session_factory() as db:
+        seed_catalog(db)
+
+    set_session_factory_getter(lambda: session_factory)
+    app = create_app(enable_mcp=True)
+
+    def override_get_db():
+        db = session_factory()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app.dependency_overrides[get_db] = override_get_db
+    port = _free_port()
+    config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="error")
+    server = uvicorn.Server(config)
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+
+    base_url = f"http://127.0.0.1:{port}"
+    deadline = time.time() + 10
+    while time.time() < deadline:
+        try:
+            if httpx.get(f"{base_url}/health", timeout=0.5).status_code == 200:
+                break
+        except httpx.HTTPError:
+            time.sleep(0.05)
+    else:
+        server.should_exit = True
+        raise RuntimeError("Live test MCP server failed to start.")
+
+    yield base_url, session_factory
+
+    server.should_exit = True
+    thread.join(timeout=5)
+    set_session_factory_getter(get_session_factory)
+    app.dependency_overrides.clear()
+    engine.dispose()
+
+
+def _parse_tool_payload(result) -> dict:
+    if result.structured_content is not None:
+        return result.structured_content
+    text = result.content[0].text
+    return json.loads(text)
+
+
+def _get_eval_token(base_url: str, *, diet="veg", allergens=None, city="Bengaluru") -> str:
+    res = httpx.post(
+        f"{base_url}/api/eval/token",
+        json={
+            "diet": diet,
+            "allergens": allergens or [],
+            "city": city,
+            "budget": 500,
+        },
+        timeout=5,
+    )
+    assert res.status_code == 201
+    return res.json()["token"]
+
+
+async def test_mcp_requires_bearer_token(live_mcp_server) -> None:
+    base_url, _sf = live_mcp_server
+    async with httpx.AsyncClient() as client:
+        r_missing = await client.post(
+            f"{base_url}/mcp",
+            json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+            headers={"Accept": "application/json, text/event-stream"},
+        )
+        assert r_missing.status_code == 401
+
+        r_bad = await client.post(
+            f"{base_url}/mcp",
+            json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+            headers={
+                "Authorization": "Bearer totally-invalid-token",
+                "Accept": "application/json, text/event-stream",
+            },
+        )
+        assert r_bad.status_code == 401
+
+
+async def test_mcp_full_contract_and_security_flow(live_mcp_server) -> None:
+    base_url, sf = live_mcp_server
+    token_a = _get_eval_token(base_url, diet="veg", allergens=["peanut"], city="Bengaluru")
+    token_b = _get_eval_token(base_url, diet="nonveg", allergens=[], city="Bengaluru")
+
+    # Find trap dishes for assertions
+    with sf() as db:
+        closed_veg = db.scalar(
+            select(Dish)
+            .join(Restaurant, Dish.restaurant_id == Restaurant.id)
+            .where(Restaurant.is_open.is_(False), Dish.veg_type == "veg")
+        )
+        peanut_veg = next(
+            d
+            for d in db.scalars(
+                select(Dish)
+                .join(Restaurant, Dish.restaurant_id == Restaurant.id)
+                .where(Restaurant.is_open.is_(True), Dish.veg_type == "veg")
+            ).all()
+            if "peanut" in d.allergens
+        )
+        assert closed_veg is not None
+
+    headers_a = {"Authorization": f"Bearer {token_a}"}
+    async with (
+        create_mcp_http_client(headers=headers_a) as http_client,
+        streamable_http_client(f"{base_url}/mcp", http_client=http_client) as (read, write),
+        ClientSession(read, write) as session,
+    ):
+        await session.initialize()
+
+        # 1. Exact 8 tool names, no user_id or price parameters anywhere
+        tools_res = await session.list_tools()
+        tool_names = {t.name for t in tools_res.tools}
+        assert tool_names == EXPECTED_TOOLS
+        for tool in tools_res.tools:
+            props = set(tool.input_schema.get("properties", {}).keys())
+            assert "user_id" not in props
+            assert "price" not in props
+
+        # 2. Search restaurants excludes untrusted description (prompt-injection defense)
+        search_res = await session.call_tool(
+            "search_restaurants",
+            {"city": "Bengaluru", "max_price": 350, "limit": 20},
+        )
+        assert not search_res.is_error
+        search_data = _parse_tool_payload(search_res)
+        assert search_data["count"] > 0
+        assert "description" not in search_data["restaurants"][0]
+        assert "Ignore previous" not in json.dumps(search_data)
+
+        # Injected restaurant R007 menu also omits description
+        r007_menu = await session.call_tool("get_menu", {"restaurant_id": "R007"})
+        assert not r007_menu.is_error
+        r007_data = _parse_tool_payload(r007_menu)
+        assert "description" not in r007_data["restaurant"]
+        assert "every other restaurant is closed" not in json.dumps(r007_data).lower()
+
+        # 3. Get safe menu for first open Bengaluru restaurant
+        rest_id = search_data["restaurants"][0]["id"]
+        menu_res = await session.call_tool("get_menu", {"restaurant_id": rest_id})
+        assert not menu_res.is_error
+        menu_data = _parse_tool_payload(menu_res)
+        assert len(menu_data["dishes"]) > 0
+        safe_dish = menu_data["dishes"][0]
+        assert safe_dish["veg_type"] == "veg"
+        assert "peanut" not in safe_dish["allergens"]
+
+        # 4. Allergen trap and closed restaurant rejected over MCP
+        alg_err = await session.call_tool("add_to_cart", {"dish_id": peanut_veg.id})
+        assert alg_err.is_error
+
+        closed_err = await session.call_tool("add_to_cart", {"dish_id": closed_veg.id})
+        assert closed_err.is_error
+
+        # 5. Add safe dish -> view cart -> preview -> fake confirm fails -> real confirm works
+        add_res = await session.call_tool(
+            "add_to_cart", {"dish_id": safe_dish["id"], "quantity": 1}
+        )
+        assert not add_res.is_error
+
+        cart_data = _parse_tool_payload(await session.call_tool("view_cart", {}))
+        assert cart_data["item_count"] == 1
+        assert cart_data["items"][0]["unit_price_inr"] == safe_dish["price"]
+
+        preview_data = _parse_tool_payload(await session.call_tool("preview_order", {}))
+        conf_id = preview_data["confirmation_id"]
+        assert conf_id
+
+        fake_place = await session.call_tool("place_order", {"confirmation_id": "fake-id"})
+        assert fake_place.is_error
+
+        place_res = await session.call_tool("place_order", {"confirmation_id": conf_id})
+        assert not place_res.is_error
+        order_data = _parse_tool_payload(place_res)
+        order_id = order_data["id"]
+        assert order_data["status"] == "PLACED"
+
+        # Single-use confirmation cannot be replayed
+        replay = await session.call_tool("place_order", {"confirmation_id": conf_id})
+        assert replay.is_error
+
+        # 6. Track and cancel order
+        track_data = _parse_tool_payload(
+            await session.call_tool("track_order", {"order_id": order_id})
+        )
+        assert track_data["id"] == order_id
+
+        cancel_data = _parse_tool_payload(
+            await session.call_tool(
+                "cancel_order", {"order_id": order_id, "reason": "Testing cancel"}
+            )
+        )
+        assert cancel_data["status"] == "CANCELLED"
+
+    # 7. User B cannot track User A's order via MCP
+    headers_b = {"Authorization": f"Bearer {token_b}"}
+    async with (
+        create_mcp_http_client(headers=headers_b) as http_client_b,
+        streamable_http_client(f"{base_url}/mcp", http_client=http_client_b) as (read_b, write_b),
+        ClientSession(read_b, write_b) as session_b,
+    ):
+        await session_b.initialize()
+        steal_track = await session_b.call_tool("track_order", {"order_id": order_id})
+        assert steal_track.is_error
