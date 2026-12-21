@@ -8,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from app.agent.router import router as chat_router
 from app.core.config import get_settings
 from app.core.errors import AppError
 from app.core.logging import configure_logging
@@ -79,6 +80,7 @@ def create_app(*, enable_mcp: bool = True) -> FastAPI:
     app.include_router(catalog_router)
     app.include_router(cart_router)
     app.include_router(orders_router)
+    app.include_router(chat_router)
 
     if mcp_asgi_app is not None:
         app.mount("/mcp", mcp_asgi_app)

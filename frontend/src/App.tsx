@@ -1,20 +1,34 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import {
+  AlertTriangle,
   ArrowUpRight,
+  CheckCircle2,
   Flame,
+  Loader2,
   PanelLeft,
   Paperclip,
+  RefreshCw,
   RotateCcw,
   Settings,
   ShieldCheck,
   User as UserIcon,
   UtensilsCrossed,
+  XCircle,
 } from "lucide-react";
 import { CartDrawer } from "./components/CartDrawer";
 import { GenieMark } from "./components/GenieMark";
 import { ProfileModal } from "./components/ProfileModal";
-import { api, getStoredToken, setStoredToken } from "./lib/api";
-import { DIET_LABELS, type ChatMessage, type UserProfile } from "./types";
+import { api, ApiError, getStoredToken, setStoredToken } from "./lib/api";
+import {
+  DIET_LABELS,
+  type CartData,
+  type ChatMessage,
+  type OrderData,
+  type OrderStatus,
+  type PreviewData,
+  type ToolTraceItem,
+  type UserProfile,
+} from "./types";
 
 const SUGGESTION_CARDS = [
   {
@@ -40,6 +54,14 @@ const SUGGESTION_CARDS = [
   },
 ] as const;
 
+const ORDER_STEPS: OrderStatus[] = [
+  "PLACED",
+  "ACCEPTED",
+  "PREPARING",
+  "OUT_FOR_DELIVERY",
+  "DELIVERED",
+];
+
 function makeId(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
@@ -48,33 +70,249 @@ function timeLabel(): string {
   return new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
+function PreviewCard({
+  preview,
+  disabled,
+  onConfirm,
+  onEditCart,
+}: {
+  preview: PreviewData;
+  disabled: boolean;
+  onConfirm: (text: string) => void;
+  onEditCart: () => void;
+}) {
+  return (
+    <div className="mt-3 rounded-2xl border border-black/8 bg-white/85 p-3.5 text-xs text-[#333137]">
+      <div className="flex items-center justify-between gap-2">
+        <p className="font-semibold text-[#2d2b30]">{preview.restaurant_name}</p>
+        <span className="rounded-full bg-black/5 px-2 py-0.5 text-[11px] font-medium text-[#5e5962]">
+          ~{preview.eta_minutes}m
+        </span>
+      </div>
+      <div className="mt-2 space-y-1 border-y border-black/6 py-2">
+        {preview.items.map((it) => (
+          <div key={it.dish_id} className="flex justify-between gap-2">
+            <span className="truncate">
+              {it.quantity}× {it.name}
+            </span>
+            <span className="shrink-0 font-medium">₹{it.line_total_inr}</span>
+          </div>
+        ))}
+      </div>
+      <div className="mt-2 space-y-0.5 text-[11.5px] text-[#6d6770]">
+        <div className="flex justify-between">
+          <span>Delivery</span>
+          <span>{preview.delivery_fee_inr === 0 ? "FREE" : `₹${preview.delivery_fee_inr}`}</span>
+        </div>
+        <div className="flex justify-between text-xs font-semibold text-[#2d2b30]">
+          <span>Total</span>
+          <span>₹{preview.total_inr}</span>
+        </div>
+      </div>
+
+      {preview.requires_extra_confirmation && (
+        <div className="mt-2 flex items-start gap-1.5 rounded-xl bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-800">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <span>Above ₹2,000 — reply &ldquo;yes&rdquo; twice to confirm.</span>
+        </div>
+      )}
+
+      <div className="mt-3 flex gap-2">
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => onConfirm("yes")}
+          className="genie-send-btn flex-1 rounded-full py-1.5 text-xs font-semibold text-white transition disabled:opacity-50"
+        >
+          Yes, place order
+        </button>
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={onEditCart}
+          className="rounded-full bg-black/5 px-3 py-1.5 text-xs font-medium text-[#55505a] transition hover:bg-black/10 disabled:opacity-50"
+        >
+          Edit cart
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function OrderStatusCard({
+  order,
+  onRefresh,
+  onCancel,
+}: {
+  order: OrderData;
+  onRefresh: (orderId: string) => void;
+  onCancel: (orderId: string) => void;
+}) {
+  const isCancelled = order.status === "CANCELLED";
+  const currentIdx = ORDER_STEPS.indexOf(order.status);
+  const canCancel = order.status === "PLACED" || order.status === "ACCEPTED";
+
+  return (
+    <div className="mt-3 rounded-2xl border border-black/8 bg-white/85 p-3.5 text-xs text-[#333137]">
+      <div className="flex items-center justify-between gap-2">
+        <p className="font-semibold text-[#2d2b30]">
+          Order #{order.id.slice(0, 8)} · ₹{order.total_inr}
+        </p>
+        <span
+          className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+            isCancelled
+              ? "bg-red-50 text-red-700"
+              : order.status === "DELIVERED"
+                ? "bg-emerald-50 text-emerald-700"
+                : "bg-amber-50 text-amber-800"
+          }`}
+        >
+          {order.status.replace(/_/g, " ")}
+        </span>
+      </div>
+
+      {!isCancelled && (
+        <div className="mt-2.5 flex gap-1">
+          {ORDER_STEPS.map((step, idx) => (
+            <div
+              key={step}
+              title={step.replace(/_/g, " ")}
+              className={`h-1.5 flex-1 rounded-full transition ${
+                idx <= currentIdx ? "bg-[#dc8970]" : "bg-black/10"
+              }`}
+            />
+          ))}
+        </div>
+      )}
+
+      <div className="mt-2.5 flex items-center gap-2">
+        <button
+          type="button"
+          onClick={() => onRefresh(order.id)}
+          className="flex items-center gap-1 rounded-full bg-black/5 px-3 py-1 text-[11px] font-medium text-[#4a464f] transition hover:bg-black/10"
+        >
+          <RefreshCw className="h-3 w-3" />
+          Refresh
+        </button>
+        {canCancel && (
+          <button
+            type="button"
+            onClick={() => onCancel(order.id)}
+            className="rounded-full bg-red-50 px-3 py-1 text-[11px] font-medium text-red-700 transition hover:bg-red-100"
+          >
+            Cancel
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export default function App() {
   const [user, setUser] = useState<UserProfile | null>(null);
+  const [cart, setCart] = useState<CartData | null>(null);
+  const [sessionId, setSessionId] = useState<string | null>(null);
   const [profileOpen, setProfileOpen] = useState(false);
   const [cartOpen, setCartOpen] = useState(false);
   const [draft, setDraft] = useState("");
+  const [sending, setSending] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const threadEndRef = useRef<HTMLDivElement | null>(null);
+
+  const refreshCart = useCallback(async () => {
+    try {
+      const data = await api.getCart();
+      setCart(data);
+    } catch {
+      // Ignore if signed out or backend restarting.
+    }
+  }, []);
 
   useEffect(() => {
     const token = getStoredToken();
     if (!token) return;
     api
       .me()
-      .then(setUser)
+      .then((u) => {
+        setUser(u);
+        return refreshCart();
+      })
       .catch(() => {
         setStoredToken(null);
         setUser(null);
+        setCart(null);
       });
-  }, []);
+  }, [refreshCart]);
 
   useEffect(() => {
     threadEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
 
-  function submitMessage(text: string) {
+  function handleAuthChange(nextUser: UserProfile | null) {
+    setUser(nextUser);
+    if (nextUser) {
+      void refreshCart();
+    } else {
+      setCart(null);
+      setSessionId(null);
+    }
+  }
+
+  async function handleNewChat() {
+    if (sessionId && user) {
+      api.resetChatSession(sessionId).catch(() => {});
+    }
+    setSessionId(null);
+    setMessages([]);
+  }
+
+  function handlePreviewFromCart(preview: PreviewData) {
+    const msg: ChatMessage = {
+      id: makeId(),
+      role: "assistant",
+      content: `Here's your order preview for ₹${preview.total_inr}. Reply "yes" to place it${
+        preview.requires_extra_confirmation ? " (twice, since it's above ₹2,000)" : ""
+      }.`,
+      timestamp: timeLabel(),
+      preview,
+    };
+    setMessages((prev) => [...prev, msg]);
+  }
+
+  async function handleRefreshOrder(orderId: string) {
+    try {
+      const updated = await api.trackOrder(orderId);
+      setMessages((prev) =>
+        prev.map((m) => (m.order?.id === orderId ? { ...m, order: updated } : m)),
+      );
+    } catch {
+      // Ignore transient errors cleanly.
+    }
+  }
+
+  async function handleCancelOrder(orderId: string) {
+    try {
+      const updated = await api.cancelOrder(orderId, "Cancelled from chat UI");
+      setMessages((prev) =>
+        prev.map((m) => (m.order?.id === orderId ? { ...m, order: updated } : m)),
+      );
+    } catch (err) {
+      const message = err instanceof ApiError ? err.message : "Could not cancel order.";
+      setMessages((prev) => [
+        ...prev,
+        { id: makeId(), role: "assistant", content: message, timestamp: timeLabel() },
+      ]);
+    }
+  }
+
+  async function submitMessage(text: string) {
     const cleaned = text.trim();
-    if (!cleaned) return;
+    if (!cleaned || sending) return;
+
+    if (!user) {
+      setProfileOpen(true);
+      return;
+    }
 
     const userMsg: ChatMessage = {
       id: makeId(),
@@ -82,29 +320,87 @@ export default function App() {
       content: cleaned,
       timestamp: timeLabel(),
     };
-
-    const replyMsg: ChatMessage = {
-      id: makeId(),
+    const assistantId = makeId();
+    const assistantPlaceholder: ChatMessage = {
+      id: assistantId,
       role: "assistant",
-      content: user
-        ? `Got it! Your ${DIET_LABELS[user.diet]} profile in ${user.city} is active${
-            user.allergens.length > 0 ? ` (blocking ${user.allergens.join(", ")})` : ""
-          }. Live restaurant search, cart actions, and order confirmation will connect here as soon as we finish Phase 3 (catalog, cart, orders) and Phase 4 (MCP + Genie agent).`
-        : "Got it! Sign in using the top-right profile button to set your diet, allergens, city, and budget. Live restaurant search, cart actions, and order confirmation will connect here in Phase 3 & Phase 4.",
+      content: "",
       timestamp: timeLabel(),
-      note: "UI preview · MCP agent connects in Phase 4",
+      tools: [],
+      isStreaming: true,
     };
 
-    setMessages((prev) => [...prev, userMsg, replyMsg]);
+    setMessages((prev) => [...prev, userMsg, assistantPlaceholder]);
     setDraft("");
+    setSending(true);
+
+    const patchAssistant = (updater: (m: ChatMessage) => ChatMessage) => {
+      setMessages((prev) => prev.map((m) => (m.id === assistantId ? updater(m) : m)));
+    };
+
+    try {
+      await api.streamChat(cleaned, sessionId, (event, data) => {
+        if (event === "tool_start") {
+          const name = String(data.name ?? "tool");
+          const item: ToolTraceItem = { id: `${name}-${Date.now()}`, name, status: "running" };
+          patchAssistant((m) => ({ ...m, tools: [...(m.tools ?? []), item] }));
+        } else if (event === "tool_end") {
+          const name = String(data.name ?? "tool");
+          const ok = Boolean(data.ok);
+          const summary = typeof data.summary === "string" ? data.summary : undefined;
+          patchAssistant((m) => {
+            const tools = [...(m.tools ?? [])];
+            const idx = [...tools].reverse().findIndex((t) => t.name === name && t.status === "running");
+            if (idx !== -1) {
+              const targetIdx = tools.length - 1 - idx;
+              tools[targetIdx] = { ...tools[targetIdx], status: ok ? "ok" : "error", summary };
+            }
+            return { ...m, tools };
+          });
+        } else if (event === "cart_updated") {
+          if (data.cart) {
+            setCart(data.cart as CartData);
+          } else {
+            void refreshCart();
+          }
+        } else if (event === "preview" && data.preview) {
+          patchAssistant((m) => ({ ...m, preview: data.preview as PreviewData }));
+        } else if (event === "order" && data.order) {
+          patchAssistant((m) => ({ ...m, order: data.order as OrderData }));
+        } else if (event === "token" && typeof data.text === "string") {
+          patchAssistant((m) => ({ ...m, content: m.content + data.text }));
+        } else if (event === "done") {
+          if (typeof data.session_id === "string") {
+            setSessionId(data.session_id);
+          }
+          patchAssistant((m) => ({ ...m, isStreaming: false }));
+        } else if (event === "error") {
+          const msg =
+            typeof data.message === "string" ? data.message : "Genie ran into an error.";
+          patchAssistant((m) => ({
+            ...m,
+            isStreaming: false,
+            error: msg,
+            content: m.content || msg,
+          }));
+        }
+      });
+      patchAssistant((m) => ({ ...m, isStreaming: false }));
+    } catch (err) {
+      const msg = err instanceof ApiError ? err.message : "Could not reach Genie.";
+      patchAssistant((m) => ({ ...m, isStreaming: false, error: msg, content: msg }));
+    } finally {
+      setSending(false);
+    }
   }
 
   function handleFormSubmit(e: FormEvent) {
     e.preventDefault();
-    submitMessage(draft);
+    void submitMessage(draft);
   }
 
   const displayName = user?.full_name?.trim().split(" ")[0] || "there";
+  const cartCount = cart?.item_count ?? 0;
 
   return (
     <div className="genie-canvas relative flex h-dvh w-full flex-col overflow-hidden text-[#37353b]">
@@ -123,7 +419,7 @@ export default function App() {
           {messages.length > 0 && (
             <button
               type="button"
-              onClick={() => setMessages([])}
+              onClick={handleNewChat}
               className="flex items-center gap-1.5 rounded-full bg-white/65 px-3 py-1.5 text-xs font-medium text-[#5c5761] shadow-xs backdrop-blur-md transition hover:bg-white/90"
               aria-label="Start new chat"
             >
@@ -143,15 +439,19 @@ export default function App() {
             </button>
           )}
 
-          {/* Compact cart toggle for phones & tablets (desktop uses bottom-left floating toggle) */}
           <button
             type="button"
             onClick={() => setCartOpen(true)}
-            className="flex h-9 w-9 items-center justify-center rounded-full border border-white/80 bg-[#ebe7ed]/80 text-[#6d6770] shadow-xs backdrop-blur-md transition hover:bg-white lg:hidden"
+            className="relative flex h-9 w-9 items-center justify-center rounded-full border border-white/80 bg-[#ebe7ed]/80 text-[#6d6770] shadow-xs backdrop-blur-md transition hover:bg-white lg:hidden"
             aria-label="Open cart panel"
             title="Open live cart"
           >
             <PanelLeft className="h-[17px] w-[17px]" strokeWidth={1.75} />
+            {cartCount > 0 && (
+              <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#dc8970] px-1 text-[10px] font-bold text-white">
+                {cartCount}
+              </span>
+            )}
           </button>
 
           <button
@@ -166,11 +466,10 @@ export default function App() {
         </div>
       </header>
 
-      {/* Main area: scrollable on short screens/landscape tablets so nothing ever clips */}
+      {/* Main area */}
       <main className="relative z-10 flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-4 sm:px-6 md:px-8">
         {messages.length === 0 ? (
           <div className="mx-auto flex w-full max-w-xl flex-1 flex-col items-center justify-between gap-8 py-6 sm:py-8 md:max-w-2xl md:py-10 lg:py-12 xl:max-w-3xl 2xl:max-w-4xl">
-            {/* Hero greeting with fluid typography for phone -> tablet -> big laptop */}
             <div className="my-auto flex flex-col items-center text-center">
               <div className="genie-squircle mb-5 flex h-16 w-16 items-center justify-center rounded-[20px] text-white sm:mb-6 sm:h-[74px] sm:w-[74px] sm:rounded-[22px] xl:h-20 xl:w-20 xl:rounded-[24px]">
                 <GenieMark className="h-9 w-9 sm:h-10 sm:w-10 xl:h-11 xl:w-11" />
@@ -188,7 +487,6 @@ export default function App() {
               </p>
             </div>
 
-            {/* 3 suggestion cards: stacked compact rows on phones, 3 balanced columns on tablet+ */}
             <div className="grid w-full grid-cols-1 gap-2.5 sm:grid-cols-3 sm:gap-3.5 md:gap-4 xl:gap-5">
               {SUGGESTION_CARDS.map((card) => {
                 const Icon = card.icon;
@@ -196,7 +494,7 @@ export default function App() {
                   <button
                     key={card.id}
                     type="button"
-                    onClick={() => submitMessage(card.prompt)}
+                    onClick={() => void submitMessage(card.prompt)}
                     className="genie-card group flex flex-row items-center gap-3.5 rounded-[20px] p-3.5 text-left transition duration-200 hover:-translate-y-0.5 sm:flex-col sm:items-start sm:gap-0 sm:rounded-[22px] sm:p-4 md:p-5"
                   >
                     <div className="genie-squircle-sm flex h-10 w-10 shrink-0 items-center justify-center rounded-[13px] text-white transition group-hover:scale-[1.03] sm:mb-5 sm:h-11 sm:w-11 sm:rounded-[14px] xl:mb-6 xl:h-12 xl:w-12">
@@ -228,14 +526,65 @@ export default function App() {
                       <p>{msg.content}</p>
                     </div>
                   ) : (
-                    <div className="flex max-w-[90%] items-start gap-2.5 sm:max-w-[82%]">
+                    <div className="flex max-w-[92%] items-start gap-2.5 sm:max-w-[84%]">
                       <div className="genie-squircle-sm mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] text-white">
                         <GenieMark className="h-4 w-4" />
                       </div>
-                      <div className="genie-card rounded-2xl rounded-tl-md px-4 py-3 text-[14px] leading-relaxed text-[#353339] md:text-[15px]">
-                        <p>{msg.content}</p>
-                        {msg.note && (
-                          <p className="mt-2 text-[11px] font-medium text-[#9a949d]">{msg.note}</p>
+                      <div className="genie-card min-w-0 rounded-2xl rounded-tl-md px-4 py-3 text-[14px] leading-relaxed text-[#353339] md:text-[15px]">
+                        {msg.tools && msg.tools.length > 0 && (
+                          <div className="mb-2 flex flex-wrap gap-1.5">
+                            {msg.tools.map((t) => (
+                              <span
+                                key={t.id}
+                                title={t.summary}
+                                className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                                  t.status === "running"
+                                    ? "bg-black/5 text-[#5e5962]"
+                                    : t.status === "ok"
+                                      ? "bg-emerald-50 text-emerald-700"
+                                      : "bg-red-50 text-red-700"
+                                }`}
+                              >
+                                {t.status === "running" && (
+                                  <Loader2 className="h-3 w-3 animate-spin" />
+                                )}
+                                {t.status === "ok" && <CheckCircle2 className="h-3 w-3" />}
+                                {t.status === "error" && <XCircle className="h-3 w-3" />}
+                                <span>{t.name}</span>
+                                {t.summary && (
+                                  <span className="hidden opacity-75 sm:inline">
+                                    · {t.summary}
+                                  </span>
+                                )}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+
+                        {msg.content ? (
+                          <p className="whitespace-pre-wrap">{msg.content}</p>
+                        ) : msg.isStreaming ? (
+                          <p className="flex items-center gap-1.5 text-xs text-[#8b858d]">
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            Thinking...
+                          </p>
+                        ) : null}
+
+                        {msg.preview && (
+                          <PreviewCard
+                            preview={msg.preview}
+                            disabled={sending}
+                            onConfirm={(reply) => void submitMessage(reply)}
+                            onEditCart={() => setCartOpen(true)}
+                          />
+                        )}
+
+                        {msg.order && (
+                          <OrderStatusCard
+                            order={msg.order}
+                            onRefresh={(id) => void handleRefreshOrder(id)}
+                            onCancel={(id) => void handleCancelOrder(id)}
+                          />
                         )}
                       </div>
                     </div>
@@ -251,7 +600,6 @@ export default function App() {
       {/* Bottom floating composer bar */}
       <footer className="relative z-10 px-4 pt-2 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6 md:px-8 md:pb-6">
         <div className="mx-auto flex w-full max-w-2xl items-center justify-center gap-2 sm:gap-2.5 lg:max-w-3xl xl:max-w-4xl">
-          {/* Dark circular settings button */}
           <button
             type="button"
             onClick={() => setProfileOpen(true)}
@@ -262,7 +610,6 @@ export default function App() {
             <Settings className="h-[18px] w-[18px] sm:h-[19px] sm:w-[19px]" strokeWidth={1.75} />
           </button>
 
-          {/* Main glass pill input */}
           <form
             onSubmit={handleFormSubmit}
             className="genie-composer flex h-11 flex-1 items-center gap-1.5 rounded-full pl-3.5 pr-1.5 sm:h-12 sm:gap-2 sm:pl-4 md:h-[52px]"
@@ -281,22 +628,21 @@ export default function App() {
               type="text"
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
-              placeholder="Ask Twiggy Genie anything..."
+              placeholder={user ? "Ask Twiggy Genie anything..." : "Sign in to chat with Genie..."}
               className="min-w-0 flex-1 bg-transparent text-[13.5px] text-[#333137] placeholder-[#a09aa2] outline-none sm:text-[14px] md:text-[15px]"
             />
 
             <button
               type="submit"
-              disabled={!draft.trim()}
+              disabled={!draft.trim() || sending}
               className="genie-send-btn flex h-8 shrink-0 items-center gap-1 rounded-full px-3.5 text-[12.5px] font-semibold text-white transition sm:h-9 sm:px-4 sm:text-[13px] md:h-10 md:px-5"
             >
-              <span>Send</span>
+              <span>{sending ? "..." : "Send"}</span>
               <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={2.2} />
             </button>
           </form>
         </div>
 
-        {/* Bottom-left standalone panel toggle on desktop+ (never overlaps composer on tablets!) */}
         <button
           type="button"
           onClick={() => setCartOpen(true)}
@@ -305,6 +651,11 @@ export default function App() {
           title="Open live cart"
         >
           <PanelLeft className="h-[18px] w-[18px]" strokeWidth={1.75} />
+          {cartCount > 0 && (
+            <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#dc8970] px-1 text-[10px] font-bold text-white">
+              {cartCount}
+            </span>
+          )}
         </button>
       </footer>
 
@@ -312,9 +663,17 @@ export default function App() {
         open={profileOpen}
         onClose={() => setProfileOpen(false)}
         user={user}
-        onAuthChange={setUser}
+        onAuthChange={handleAuthChange}
       />
-      <CartDrawer open={cartOpen} onClose={() => setCartOpen(false)} />
+      <CartDrawer
+        open={cartOpen}
+        onClose={() => setCartOpen(false)}
+        signedIn={Boolean(user)}
+        cart={cart}
+        onCartChange={setCart}
+        onPreviewCreated={handlePreviewFromCart}
+        onRequestSignIn={() => setProfileOpen(true)}
+      />
     </div>
   );
 }

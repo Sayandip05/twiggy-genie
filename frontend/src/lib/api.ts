@@ -1,4 +1,11 @@
-import type { AuthResponse, DietType, UserProfile } from "../types";
+import type {
+  AuthResponse,
+  CartData,
+  DietType,
+  OrderData,
+  PreviewData,
+  UserProfile,
+} from "../types";
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? "";
 const TOKEN_KEY = "twiggy_genie_token";
@@ -87,6 +94,8 @@ export interface ProfilePatchInput {
   default_budget?: number;
 }
 
+export type StreamEventHandler = (event: string, data: Record<string, unknown>) => void;
+
 export const api = {
   signup(input: SignupInput): Promise<AuthResponse> {
     return request<AuthResponse>("/api/auth/signup", {
@@ -119,5 +128,118 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify(patch),
     });
+  },
+
+  getCart(): Promise<CartData> {
+    return request<CartData>("/api/cart");
+  },
+
+  updateCartItem(dishId: string, quantity: number): Promise<CartData> {
+    return request<CartData>(`/api/cart/items/${encodeURIComponent(dishId)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ quantity }),
+    });
+  },
+
+  removeCartItem(dishId: string): Promise<CartData> {
+    return request<CartData>(`/api/cart/items/${encodeURIComponent(dishId)}`, {
+      method: "DELETE",
+    });
+  },
+
+  clearCart(): Promise<CartData> {
+    return request<CartData>("/api/cart", { method: "DELETE" });
+  },
+
+  previewOrder(): Promise<PreviewData> {
+    return request<PreviewData>("/api/orders/preview", { method: "POST" });
+  },
+
+  trackOrder(orderId: string): Promise<OrderData> {
+    return request<OrderData>(`/api/orders/${encodeURIComponent(orderId)}`);
+  },
+
+  cancelOrder(orderId: string, reason?: string): Promise<OrderData> {
+    return request<OrderData>(`/api/orders/${encodeURIComponent(orderId)}/cancel`, {
+      method: "POST",
+      body: JSON.stringify({ reason: reason ?? null }),
+    });
+  },
+
+  resetChatSession(sessionId: string): Promise<void> {
+    return request<void>(`/api/chat/sessions/${encodeURIComponent(sessionId)}`, {
+      method: "DELETE",
+    });
+  },
+
+  async streamChat(
+    message: string,
+    sessionId: string | null,
+    onEvent: StreamEventHandler,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const token = getStoredToken();
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      Accept: "text/event-stream",
+    };
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+
+    const res = await fetch(`${API_BASE}/api/chat/stream`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ message, session_id: sessionId }),
+      signal,
+    });
+
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      const msg =
+        (typeof errData?.message === "string" && errData.message) ||
+        `Chat request failed (${res.status}).`;
+      throw new ApiError(msg, res.status, errData?.error);
+    }
+
+    if (!res.body) {
+      throw new ApiError("Streaming response body is unavailable.", 500);
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+
+      let boundary = buffer.indexOf("\n\n");
+      while (boundary !== -1) {
+        const block = buffer.slice(0, boundary).trim();
+        buffer = buffer.slice(boundary + 2);
+        boundary = buffer.indexOf("\n\n");
+
+        if (!block) continue;
+        let eventName = "message";
+        const dataLines: string[] = [];
+        for (const line of block.split("\n")) {
+          if (line.startsWith("event:")) {
+            eventName = line.slice(6).trim();
+          } else if (line.startsWith("data:")) {
+            dataLines.push(line.slice(5).trim());
+          }
+        }
+        if (dataLines.length > 0) {
+          try {
+            const parsed = JSON.parse(dataLines.join("\n")) as Record<string, unknown>;
+            onEvent(eventName, parsed);
+          } catch {
+            // Skip malformed SSE frame cleanly.
+          }
+        }
+      }
+    }
   },
 };

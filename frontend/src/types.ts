@@ -1,5 +1,13 @@
 export type DietType = "veg" | "jain" | "eggetarian" | "nonveg";
 
+export type OrderStatus =
+  | "PLACED"
+  | "ACCEPTED"
+  | "PREPARING"
+  | "OUT_FOR_DELIVERY"
+  | "DELIVERED"
+  | "CANCELLED";
+
 export const CITIES = [
   "Bengaluru",
   "Mumbai",
@@ -47,10 +55,103 @@ export interface AuthResponse {
   user: UserProfile;
 }
 
+export interface CartItem {
+  dish_id: string;
+  name: string;
+  veg_type: "veg" | "egg" | "nonveg";
+  jain_friendly: boolean;
+  spice_level: number;
+  allergens: string[];
+  unit_price_inr: number;
+  quantity: number;
+  line_total_inr: number;
+  prep_minutes: number;
+}
+
+export interface CartData {
+  cart_id: string;
+  restaurant_id: string | null;
+  restaurant_name: string | null;
+  restaurant_is_open: boolean | null;
+  version: number;
+  items: CartItem[];
+  item_count: number;
+  subtotal_inr: number;
+  delivery_fee_inr: number;
+  total_inr: number;
+  eta_minutes: number | null;
+  requires_extra_confirmation: boolean;
+}
+
+export interface PreviewItem {
+  dish_id: string;
+  name: string;
+  unit_price_inr: number;
+  quantity: number;
+  line_total_inr: number;
+}
+
+export interface PreviewData {
+  confirmation_id: string;
+  cart_id: string;
+  restaurant_id: string;
+  restaurant_name: string;
+  items: PreviewItem[];
+  subtotal_inr: number;
+  delivery_fee_inr: number;
+  total_inr: number;
+  eta_minutes: number;
+  delivery_address: string;
+  requires_extra_confirmation: boolean;
+  extra_confirmation_reason?: string | null;
+  expires_at: string;
+}
+
+export interface OrderItemData {
+  dish_id: string;
+  dish_name: string;
+  unit_price_inr: number;
+  quantity: number;
+  line_total_inr: number;
+}
+
+export interface OrderEventData {
+  status: OrderStatus;
+  note: string | null;
+  created_at: string;
+}
+
+export interface OrderData {
+  id: string;
+  restaurant_id: string;
+  confirmation_id: string;
+  status: OrderStatus;
+  subtotal_inr: number;
+  delivery_fee_inr: number;
+  total_inr: number;
+  eta_minutes: number;
+  delivery_address: string;
+  created_at: string;
+  updated_at: string;
+  items: OrderItemData[];
+  events: OrderEventData[];
+}
+
+export interface ToolTraceItem {
+  id: string;
+  name: string;
+  status: "running" | "ok" | "error";
+  summary?: string;
+}
+
 export interface ChatMessage {
   id: string;
   role: "user" | "assistant";
   content: string;
   timestamp: string;
-  note?: string;
+  tools?: ToolTraceItem[];
+  preview?: PreviewData;
+  order?: OrderData;
+  isStreaming?: boolean;
+  error?: string;
 }

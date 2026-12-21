@@ -35,6 +35,7 @@ class Settings(BaseSettings):
     eval_token_rate_limit_per_min: int = 30
     auth_signup_rate_limit_per_min: int = 10
     auth_login_rate_limit_per_min: int = 20
+    chat_rate_limit_per_min: int = 30
 
     # Order guardrails & confirmation rules
     confirmation_ttl_minutes: int = 10
@@ -53,6 +54,11 @@ class Settings(BaseSettings):
     llm_provider: str = "groq"
     llm_model: str = "openai/gpt-oss-120b"
     groq_api_key: str = ""
+
+    # Optional LangSmith tracing (disabled until API key is added)
+    langsmith_tracing: bool = False
+    langsmith_api_key: str = ""
+    langsmith_project: str = "twiggy-genie"
 
     @property
     def cors_origin_list(self) -> list[str]:
