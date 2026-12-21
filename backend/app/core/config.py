@@ -33,6 +33,8 @@ class Settings(BaseSettings):
     token_ttl_hours: int = 24
     eval_token_ttl_hours: int = 6
     eval_token_rate_limit_per_min: int = 30
+    auth_signup_rate_limit_per_min: int = 10
+    auth_login_rate_limit_per_min: int = 20
 
     # Order guardrails & confirmation rules
     confirmation_ttl_minutes: int = 10

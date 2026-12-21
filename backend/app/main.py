@@ -7,6 +7,8 @@ from fastapi.responses import JSONResponse
 from app.core.config import get_settings
 from app.core.errors import AppError
 from app.core.logging import configure_logging
+from app.modules.auth.router import router as auth_router
+from app.modules.profile.router import router as profile_router
 
 
 def create_app() -> FastAPI:
@@ -37,6 +39,9 @@ def create_app() -> FastAPI:
     @app.get("/health", tags=["health"])
     def health() -> dict[str, str]:
         return {"status": "ok", "service": settings.app_name}
+
+    app.include_router(auth_router)
+    app.include_router(profile_router)
 
     return app
 
