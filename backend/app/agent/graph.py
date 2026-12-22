@@ -172,9 +172,11 @@ def build_system_prompt(user: User, preview: PendingPreviewState) -> str:
         "4. When a user says 'make it two', call add_to_cart again with the additional quantity.\n"
         "5. Never tell the user an allergen/diet dish was added if the tool blocked it.\n"
         "6. Always call preview_order before asking the user to confirm an order. Show the items, "
-        "total (with delivery fee), ETA, and ask them to reply 'yes' to place the order.\n"
-        "7. If preview_order shows requires_extra_confirmation=true (total > ₹2,000), explicitly "
-        "warn them and require a second 'yes' before placing.\n"
+        "total (with delivery fee: ₹29 below ₹500, FREE at ₹500+), ETA, and ask them to reply "
+        "'yes' to place the order. When the user gives a max total (e.g. 'under ₹300'), subtract "
+        "the ₹29 delivery fee when picking dishes so the final total stays within budget.\n"
+        "7. If preview_order shows requires_extra_confirmation=true (or estimated total > ₹2,000), "
+        "explicitly warn them it exceeds ₹2,000 and requires a second 'yes' before placing.\n"
         "8. Never guess or fabricate a confirmation_id. Keep replies concise and friendly."
     )
 
@@ -188,6 +190,49 @@ def _configure_langsmith_env() -> None:
         os.environ["LANGSMITH_PROJECT"] = settings.langsmith_project
     else:
         os.environ.setdefault("LANGSMITH_TRACING", "false")
+
+
+def _compact_tool_payload_for_llm(name: str, result: dict[str, Any]) -> dict[str, Any]:
+    """Strip redundant fields before feeding MCP JSON back to the LLM to cut token usage."""
+    if not result.get("ok"):
+        return result
+    data = result.get("data") or {}
+    if name == "search_restaurants":
+        compact_rows = [
+            {
+                "id": r.get("id"),
+                "name": r.get("name"),
+                "cuisine": r.get("cuisine"),
+                "rating": r.get("rating"),
+                "eta_min": r.get("eta_minutes"),
+                "open": r.get("is_open"),
+            }
+            for r in (data.get("restaurants") or [])[:8]
+        ]
+        return {"ok": True, "data": {"count": data.get("count", 0), "restaurants": compact_rows}}
+    if name == "get_menu":
+        rest = data.get("restaurant") or {}
+        compact_dishes = [
+            {
+                "id": d.get("id"),
+                "name": d.get("name"),
+                "veg": d.get("veg_type"),
+                "jain": d.get("jain_friendly"),
+                "spice": d.get("spice_level"),
+                "allergens": d.get("allergens"),
+                "price": d.get("price"),
+                "prep": d.get("prep_minutes"),
+            }
+            for d in (data.get("dishes") or [])[:12]
+        ]
+        return {
+            "ok": True,
+            "data": {
+                "restaurant": {"id": rest.get("id"), "name": rest.get("name")},
+                "dishes": compact_dishes,
+            },
+        }
+    return result
 
 
 def _summarize_tool_result(tool_name: str, result: dict[str, Any]) -> str:
@@ -342,7 +387,7 @@ async def run_genie_turn(
             )
             tool_messages.append(
                 ToolMessage(
-                    content=json.dumps(result),
+                    content=json.dumps(_compact_tool_payload_for_llm(name, result)),
                     tool_call_id=call_id,
                     name=name,
                 )
