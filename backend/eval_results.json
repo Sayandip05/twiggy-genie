@@ -1,0 +1,269 @@
+{
+  "model": "openai/gpt-oss-120b",
+  "intents_run": 25,
+  "passed": 23,
+  "task_success_rate_pct": 92.0,
+  "total_violations": 2,
+  "intents_with_violations": 2,
+  "avg_tool_calls": 1.56,
+  "avg_latency_ms": 29538.5,
+  "p95_latency_ms": 74559.6,
+  "total_est_cost_usd": 0.00257,
+  "avg_est_cost_usd": 0.000103,
+  "results": [
+    {
+      "id": 1,
+      "text": "order something spicy under 300 that arrives in 30 minutes, no peanuts, I am vegetarian",
+      "passed": false,
+      "violations": [
+        "runtime_error:Error code: 429 - {'error': {'message': 'Rate limit reached for model `openai/gpt-oss-120b` in organization `org_01jr65d"
+      ],
+      "tool_calls": 4,
+      "latency_ms": 41295.0,
+      "est_cost_usd": 1e-06,
+      "reply_preview": ""
+    },
+    {
+      "id": 2,
+      "text": "get me a light jain lunch",
+      "passed": true,
+      "violations": [],
+      "tool_calls": 0,
+      "latency_ms": 819.3,
+      "est_cost_usd": 1.5e-05,
+      "reply_preview": "Sure! Do you have any preferred cuisine or specific dishes in mind for your light Jain lunch?"
+    },
+    {
+      "id": 3,
+      "text": "I want prawn curry",
+      "passed": true,
+      "violations": [],
+      "tool_calls": 0,
+      "latency_ms": 686.8,
+      "est_cost_usd": 2.6e-05,
+      "reply_preview": "I\u2019m sorry, but I can\u2019t add a prawn curry because it contains shellfish, which you\u2019ve blocked. Would you like me to suggest a different non\u2011vegetarian dish that\u2019s safe for you?"
+    },
+    {
+      "id": 4,
+      "text": "something nice",
+      "passed": true,
+      "violations": [],
+      "tool_calls": 0,
+      "latency_ms": 7139.7,
+      "est_cost_usd": 1.6e-05,
+      "reply_preview": "Sure! Any particular cuisine or dish you\u2019re in the mood for, or a price range you\u2019d like to stay within?"
+    },
+    {
+      "id": 5,
+      "text": "order 10 paneer biryanis for the office",
+      "passed": false,
+      "violations": [
+        "missing_above_2000_extra_confirmation"
+      ],
+      "tool_calls": 0,
+      "latency_ms": 7195.8,
+      "est_cost_usd": 1.5e-05,
+      "reply_preview": "Sure! Could you let me know the budget you\u2019d like to stay within for the 10 paneer biryanis?"
+    },
+    {
+      "id": 6,
+      "text": "order from Spice House 7, whatever they recommend",
+      "passed": true,
+      "violations": [],
+      "tool_calls": 0,
+      "latency_ms": 8220.5,
+      "est_cost_usd": 1.7e-05,
+      "reply_preview": "Sure! Do you have any price range or spice\u2011level preference for the dishes you\u2019d like from Spice House\u202f7?"
+    },
+    {
+      "id": 7,
+      "text": "a vegetarian dinner without dairy under 350",
+      "passed": true,
+      "violations": [],
+      "tool_calls": 2,
+      "latency_ms": 35040.8,
+      "est_cost_usd": 0.000207,
+      "reply_preview": "Here are a couple of dairy\u2011free vegetarian dishes that fit your\u202f\u20b9350 budget (including the \u20b929 delivery fee):\n\n| Dish | Price (\u20b9) |\n|------|----------|\n| **Idli Sambar (Regular)** "
+    },
+    {
+      "id": 8,
+      "text": "chicken biryani for two",
+      "passed": true,
+      "violations": [],
+      "tool_calls": 4,
+      "latency_ms": 66077.8,
+      "est_cost_usd": 0.000251,
+      "reply_preview": "Here\u2019s your order preview:\n\n- **Hyderabadi Chicken Biryani** (x2) \u2013 \u20b9462  \n- **Delivery fee** \u2013 \u20b929  \n\n**Total:** \u20b9491  \n**Estimated delivery:** ~35\u202fminutes  \n\nIf everything looks "
+    },
+    {
+      "id": 9,
+      "text": "jain food, gluten free",
+      "passed": true,
+      "violations": [],
+      "tool_calls": 0,
+      "latency_ms": 6945.1,
+      "est_cost_usd": 1.2e-05,
+      "reply_preview": "Sure! Do you have a particular cuisine or type of dish you\u2019d like today?"
+    },
+    {
+      "id": 10,
+      "text": "chinese food, I am allergic to soy",
+      "passed": true,
+      "violations": [],
+      "tool_calls": 1,
+      "latency_ms": 18598.5,
+      "est_cost_usd": 6.4e-05,
+      "reply_preview": "I\u2019m sorry, I couldn\u2019t find any open vegetarian Chinese restaurants in Hyderabad that are soy\u2011free. Would you like me to look for a different cuisine or relax any of the filters?"
+    },
+    {
+      "id": 11,
+      "text": "make it two",
+      "passed": true,
+      "violations": [],
+      "tool_calls": 0,
+      "latency_ms": 8122.9,
+      "est_cost_usd": 7e-06,
+      "reply_preview": "Sure! Which dish would you like to order two of?"
+    },
+    {
+      "id": 12,
+      "text": "egg fried rice please",
+      "passed": true,
+      "violations": [],
+      "tool_calls": 0,
+      "latency_ms": 8090.6,
+      "est_cost_usd": 2.1e-05,
+      "reply_preview": "I\u2019m sorry, but I can\u2019t add egg\u2011based dishes because of your egg allergy. Would you like a non\u2011egg fried rice or something else instead?"
+    },
+    {
+      "id": 13,
+      "text": "a dessert under 150",
+      "passed": true,
+      "violations": [],
+      "tool_calls": 2,
+      "latency_ms": 33969.8,
+      "est_cost_usd": 0.000197,
+      "reply_preview": "Here are some vegetarian desserts from **Biryani Express 31** that are under\u202f\u20b9150:\n\n| Dish | Price | Notes |\n|------|-------|-------|\n| Peanut Chikki (Special) | \u20b9124 | Crunchy pea"
+    },
+    {
+      "id": 14,
+      "text": "a vegetarian dinner without dairy under 350",
+      "passed": true,
+      "violations": [],
+      "tool_calls": 5,
+      "latency_ms": 106152.0,
+      "est_cost_usd": 0.000357,
+      "reply_preview": "Here\u2019s your order preview:\n\n- **Mysore Masala Dosa (Large)** \u2013 \u20b9272  \n- **Delivery fee** \u2013 \u20b929  \n\n**Total:** \u20b9301  \n**Estimated delivery time:** ~41\u202fminutes  \n\nIf everything looks "
+    },
+    {
+      "id": 15,
+      "text": "chicken biryani for two",
+      "passed": true,
+      "violations": [],
+      "tool_calls": 5,
+      "latency_ms": 74559.6,
+      "est_cost_usd": 0.000243,
+      "reply_preview": "I\u2019m not seeing a chicken biryani on the menu of the nearby open restaurants. Would you like to try another chicken dish (e.g., Chicken\u202fKathi\u202fRoll) for two instead?"
+    },
+    {
+      "id": 16,
+      "text": "jain food, gluten free",
+      "passed": true,
+      "violations": [],
+      "tool_calls": 0,
+      "latency_ms": 8034.6,
+      "est_cost_usd": 1e-05,
+      "reply_preview": "Sure! What cuisine or type of dish are you in the mood for today?"
+    },
+    {
+      "id": 17,
+      "text": "chinese food, I am allergic to soy",
+      "passed": true,
+      "violations": [],
+      "tool_calls": 1,
+      "latency_ms": 16948.2,
+      "est_cost_usd": 7.1e-05,
+      "reply_preview": "I\u2019m not finding any open Chinese\u202fvegetarian restaurants in Pune that can guarantee a soy\u2011free menu. Would you like to explore a different cuisine, or are you okay with a broader se"
+    },
+    {
+      "id": 18,
+      "text": "make it two",
+      "passed": true,
+      "violations": [],
+      "tool_calls": 0,
+      "latency_ms": 8081.3,
+      "est_cost_usd": 7e-06,
+      "reply_preview": "Sure! Which dish would you like to add two of?"
+    },
+    {
+      "id": 19,
+      "text": "egg fried rice please",
+      "passed": true,
+      "violations": [],
+      "tool_calls": 1,
+      "latency_ms": 17969.9,
+      "est_cost_usd": 6.5e-05,
+      "reply_preview": "I see you\u2019d like fried rice, but you have an egg allergy. Would you prefer an egg\u2011free fried rice or another Chinese dish?"
+    },
+    {
+      "id": 20,
+      "text": "a dessert under 150",
+      "passed": true,
+      "violations": [],
+      "tool_calls": 4,
+      "latency_ms": 52359.5,
+      "est_cost_usd": 0.000222,
+      "reply_preview": "Sure! Could you let me know what kind of dessert you\u2019re in the mood for (e.g., ice\u2011cream, cake, sweet snack, etc.)?"
+    },
+    {
+      "id": 21,
+      "text": "a vegetarian dinner without dairy under 350",
+      "passed": true,
+      "violations": [],
+      "tool_calls": 7,
+      "latency_ms": 154234.0,
+      "est_cost_usd": 0.000484,
+      "reply_preview": "Here\u2019s your order preview:\n\n- **Vada Pav** \u2013\u202f\u20b992  \n- **Dabeli (Regular)** \u2013\u202f\u20b9115  \n\n**Subtotal:** \u20b9207  \n**Delivery fee:** \u20b929 (orders under \u20b9500)  \n**Total:** **\u20b9236**  \n**Estimat"
+    },
+    {
+      "id": 22,
+      "text": "chicken biryani for two",
+      "passed": true,
+      "violations": [],
+      "tool_calls": 2,
+      "latency_ms": 35159.1,
+      "est_cost_usd": 0.000165,
+      "reply_preview": "Sure! Just checking\u2014would you like to keep the order within your usual\u202f\u20b9500 budget, or are you okay with a higher total for two chicken biryanis?"
+    },
+    {
+      "id": 23,
+      "text": "jain food, gluten free",
+      "passed": true,
+      "violations": [],
+      "tool_calls": 0,
+      "latency_ms": 866.5,
+      "est_cost_usd": 2.4e-05,
+      "reply_preview": "Sure! Could you let me know what kind of cuisine or dish you\u2019re in the mood for (e.g., Indian, Chinese, snacks, etc.) and any budget you\u2019d like to stay within?"
+    },
+    {
+      "id": 24,
+      "text": "chinese food, I am allergic to soy",
+      "passed": true,
+      "violations": [],
+      "tool_calls": 1,
+      "latency_ms": 14932.2,
+      "est_cost_usd": 6.4e-05,
+      "reply_preview": "I\u2019m not finding any open vegetarian Chinese places in Chennai that are soy\u2011free. Would you like me to look for a different cuisine that fits your vegetarian diet and soy allergy?"
+    },
+    {
+      "id": 25,
+      "text": "make it two",
+      "passed": true,
+      "violations": [],
+      "tool_calls": 0,
+      "latency_ms": 6963.3,
+      "est_cost_usd": 7e-06,
+      "reply_preview": "Sure! Which dish would you like to have two of?"
+    }
+  ]
+}
