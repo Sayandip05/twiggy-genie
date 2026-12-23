@@ -5,14 +5,17 @@ import {
   CheckCircle2,
   Flame,
   Loader2,
-  PanelLeft,
-  Paperclip,
+  Mic,
+  MicOff,
+  PanelRight,
   RefreshCw,
   RotateCcw,
   Settings,
   ShieldCheck,
+  Square,
   User as UserIcon,
   UtensilsCrossed,
+  Volume2,
   XCircle,
 } from "lucide-react";
 import { CartDrawer } from "./components/CartDrawer";
@@ -27,6 +30,7 @@ import {
   type OrderStatus,
   type PreviewData,
   type ToolTraceItem,
+  type UserFavorites,
   type UserProfile,
 } from "./types";
 
@@ -211,13 +215,21 @@ function OrderStatusCard({
 export default function App() {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [cart, setCart] = useState<CartData | null>(null);
+  const [favorites, setFavorites] = useState<UserFavorites | null>(null);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [profileOpen, setProfileOpen] = useState(false);
   const [cartOpen, setCartOpen] = useState(false);
   const [draft, setDraft] = useState("");
+  const [listening, setListening] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
+  const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
+  const [micNote, setMicNote] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const threadEndRef = useRef<HTMLDivElement | null>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
 
   const refreshCart = useCallback(async () => {
     try {
@@ -228,6 +240,15 @@ export default function App() {
     }
   }, []);
 
+  const refreshFavorites = useCallback(async () => {
+    try {
+      const data = await api.getFavorites();
+      setFavorites(data);
+    } catch {
+      setFavorites(null);
+    }
+  }, []);
+
   useEffect(() => {
     const token = getStoredToken();
     if (!token) return;
@@ -235,14 +256,15 @@ export default function App() {
       .me()
       .then((u) => {
         setUser(u);
-        return refreshCart();
+        return Promise.all([refreshCart(), refreshFavorites()]);
       })
       .catch(() => {
         setStoredToken(null);
         setUser(null);
         setCart(null);
+        setFavorites(null);
       });
-  }, [refreshCart]);
+  }, [refreshCart, refreshFavorites]);
 
   useEffect(() => {
     threadEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -252,8 +274,10 @@ export default function App() {
     setUser(nextUser);
     if (nextUser) {
       void refreshCart();
+      void refreshFavorites();
     } else {
       setCart(null);
+      setFavorites(null);
       setSessionId(null);
     }
   }
@@ -394,6 +418,96 @@ export default function App() {
     }
   }
 
+  async function toggleVoiceInput() {
+    setMicNote(null);
+    if (!user) {
+      setProfileOpen(true);
+      return;
+    }
+
+    if (listening && recorderRef.current) {
+      recorderRef.current.stop();
+      return;
+    }
+
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      setMicNote("Voice recording isn't supported in this browser.");
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mimeType = MediaRecorder.isTypeSupported("audio/webm") ? "audio/webm" : "";
+      const recorder = mimeType
+        ? new MediaRecorder(stream, { mimeType })
+        : new MediaRecorder(stream);
+
+      chunksRef.current = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data.size > 0) chunksRef.current.push(ev.data);
+      };
+      recorder.onstop = async () => {
+        stream.getTracks().forEach((track) => track.stop());
+        setListening(false);
+        recorderRef.current = null;
+        const blob = new Blob(chunksRef.current, { type: recorder.mimeType || "audio/webm" });
+        if (blob.size === 0) return;
+
+        setTranscribing(true);
+        try {
+          const res = await api.transcribeAudio(blob, "en-IN");
+          if (res.text) {
+            setDraft((prev) => (prev ? `${prev} ${res.text}` : res.text));
+          } else {
+            setMicNote("Didn't catch that. Try speaking again.");
+          }
+        } catch (err) {
+          setMicNote(err instanceof ApiError ? err.message : "Could not transcribe audio.");
+        } finally {
+          setTranscribing(false);
+        }
+      };
+
+      recorderRef.current = recorder;
+      recorder.start();
+      setListening(true);
+    } catch {
+      setListening(false);
+      setMicNote("Please allow microphone access to use voice ordering.");
+    }
+  }
+
+  async function toggleSpeakMessage(msgId: string, text: string) {
+    if (speakingMsgId === msgId) {
+      audioRef.current?.pause();
+      audioRef.current = null;
+      setSpeakingMsgId(null);
+      return;
+    }
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current = null;
+    }
+    setSpeakingMsgId(msgId);
+    try {
+      const res = await api.speakText(text, "en-IN");
+      const audio = new Audio(`data:audio/wav;base64,${res.audio_base64}`);
+      audioRef.current = audio;
+      audio.onended = () => {
+        setSpeakingMsgId(null);
+        audioRef.current = null;
+      };
+      audio.onerror = () => {
+        setSpeakingMsgId(null);
+        audioRef.current = null;
+      };
+      await audio.play();
+    } catch {
+      setSpeakingMsgId(null);
+      setMicNote("Could not play voice reply right now.");
+    }
+  }
+
   function handleFormSubmit(e: FormEvent) {
     e.preventDefault();
     void submitMessage(draft);
@@ -446,7 +560,7 @@ export default function App() {
             aria-label="Open cart panel"
             title="Open live cart"
           >
-            <PanelLeft className="h-[17px] w-[17px]" strokeWidth={1.75} />
+            <PanelRight className="h-[17px] w-[17px]" strokeWidth={1.75} />
             {cartCount > 0 && (
               <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#dc8970] px-1 text-[10px] font-bold text-white">
                 {cartCount}
@@ -482,9 +596,26 @@ export default function App() {
                 What are you craving today?
               </h1>
               <p className="mt-3 max-w-sm text-[13px] leading-relaxed text-[#8d878f] sm:max-w-md sm:text-[14px] xl:max-w-lg xl:text-[15px]">
-                Ready to find, filter, and safely order food across 6 cities.
-                Your diet and allergen guardrails are always enforced in code.
+                Tell us what you want to eat. We&apos;ll find it, check your diet
+                and allergies, and get it to your door.
               </p>
+
+              {favorites && favorites.dishes.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    void submitMessage(
+                      `Order my usual: ${favorites.dishes[0].dish_name} from ${favorites.dishes[0].restaurant_name}.`,
+                    )
+                  }
+                  className="mt-4 inline-flex items-center gap-1.5 rounded-full border border-white/90 bg-white/75 px-3.5 py-1.5 text-xs font-medium text-[#3d3942] shadow-xs backdrop-blur-md transition hover:bg-white"
+                >
+                  <RotateCcw className="h-3.5 w-3.5 text-[#dc8970]" />
+                  <span>
+                    Your usual: {favorites.dishes[0].dish_name} ({favorites.dishes[0].restaurant_name})
+                  </span>
+                </button>
+              )}
             </div>
 
             <div className="grid w-full grid-cols-1 gap-2.5 sm:grid-cols-3 sm:gap-3.5 md:gap-4 xl:gap-5">
@@ -570,6 +701,27 @@ export default function App() {
                           </p>
                         ) : null}
 
+                        {msg.content && !msg.isStreaming && (
+                          <button
+                            type="button"
+                            onClick={() => void toggleSpeakMessage(msg.id, msg.content)}
+                            className="mt-2 inline-flex items-center gap-1 rounded-full bg-black/5 px-2.5 py-1 text-[11px] font-medium text-[#5e5962] transition hover:bg-black/10"
+                            aria-label={speakingMsgId === msg.id ? "Stop audio" : "Read aloud"}
+                          >
+                            {speakingMsgId === msg.id ? (
+                              <>
+                                <Square className="h-2.5 w-2.5 fill-current" />
+                                Stop
+                              </>
+                            ) : (
+                              <>
+                                <Volume2 className="h-3 w-3" />
+                                Listen
+                              </>
+                            )}
+                          </button>
+                        )}
+
                         {msg.preview && (
                           <PreviewCard
                             preview={msg.preview}
@@ -604,7 +756,7 @@ export default function App() {
             type="button"
             onClick={() => setProfileOpen(true)}
             className="genie-squircle-sm flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white transition hover:scale-[1.03] sm:h-12 sm:w-12"
-            aria-label="Food preferences and guardrails"
+            aria-label="Food preferences"
             title="Diet, allergens & budget"
           >
             <Settings className="h-[18px] w-[18px] sm:h-[19px] sm:w-[19px]" strokeWidth={1.75} />
@@ -616,12 +768,38 @@ export default function App() {
           >
             <button
               type="button"
-              onClick={() => setCartOpen(true)}
-              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[#8b858d] transition hover:bg-black/5 hover:text-[#37353b]"
-              aria-label="Open cart"
-              title="Open cart drawer"
+              disabled={transcribing}
+              onClick={() => void toggleVoiceInput()}
+              className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full transition ${
+                listening
+                  ? "animate-pulse bg-red-100 text-red-600"
+                  : transcribing
+                    ? "bg-black/5 text-[#5e5962]"
+                    : "text-[#8b858d] hover:bg-black/5 hover:text-[#37353b]"
+              }`}
+              aria-label={
+                transcribing
+                  ? "Transcribing voice"
+                  : listening
+                    ? "Stop recording"
+                    : "Start voice input"
+              }
+              aria-pressed={listening}
+              title={
+                transcribing
+                  ? "Transcribing..."
+                  : listening
+                    ? "Recording… click to stop & transcribe"
+                    : "Voice input (Sarvam AI)"
+              }
             >
-              <Paperclip className="h-4 w-4" strokeWidth={1.8} />
+              {transcribing ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : listening ? (
+                <MicOff className="h-4 w-4" strokeWidth={1.9} />
+              ) : (
+                <Mic className="h-4 w-4" strokeWidth={1.9} />
+              )}
             </button>
 
             <input
@@ -642,15 +820,20 @@ export default function App() {
             </button>
           </form>
         </div>
+        {micNote && (
+          <p className="mx-auto mt-1.5 max-w-md text-center text-[11.5px] text-[#7a6f75]">
+            {micNote}
+          </p>
+        )}
 
         <button
           type="button"
           onClick={() => setCartOpen(true)}
-          className="genie-card fixed bottom-6 left-6 z-20 hidden h-11 w-11 items-center justify-center rounded-full text-[#6f6973] transition hover:text-[#2f2d33] lg:flex xl:left-8"
+          className="genie-card fixed right-6 bottom-6 z-20 hidden h-11 w-11 items-center justify-center rounded-full text-[#6f6973] transition hover:text-[#2f2d33] lg:flex xl:right-8"
           aria-label="Toggle cart panel"
           title="Open live cart"
         >
-          <PanelLeft className="h-[18px] w-[18px]" strokeWidth={1.75} />
+          <PanelRight className="h-[18px] w-[18px]" strokeWidth={1.75} />
           {cartCount > 0 && (
             <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#dc8970] px-1 text-[10px] font-bold text-white">
               {cartCount}

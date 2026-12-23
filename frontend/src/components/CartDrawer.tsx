@@ -110,8 +110,7 @@ export function CartDrawer({
             </div>
             <p className="text-sm font-medium text-[#3f3c43]">Your cart is empty</p>
             <p className="mt-1 max-w-[240px] text-xs leading-relaxed text-[#8b858d]">
-              Ask Genie to find something tasty and add it here. Prices are always calculated on
-              the server.
+              Add dishes through chat and your total and delivery time will show up here.
             </p>
           </div>
         ) : (

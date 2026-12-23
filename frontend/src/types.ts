@@ -155,3 +155,17 @@ export interface ChatMessage {
   isStreaming?: boolean;
   error?: string;
 }
+
+export interface FavoriteDish {
+  dish_id: string;
+  dish_name: string;
+  restaurant_id: string;
+  restaurant_name: string;
+  order_count: number;
+}
+
+export interface UserFavorites {
+  top_restaurant_id: string | null;
+  top_restaurant_name: string | null;
+  dishes: FavoriteDish[];
+}

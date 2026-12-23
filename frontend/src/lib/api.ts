@@ -4,6 +4,7 @@ import type {
   DietType,
   OrderData,
   PreviewData,
+  UserFavorites,
   UserProfile,
 } from "../types";
 
@@ -169,6 +170,49 @@ export const api = {
   resetChatSession(sessionId: string): Promise<void> {
     return request<void>(`/api/chat/sessions/${encodeURIComponent(sessionId)}`, {
       method: "DELETE",
+    });
+  },
+
+  getFavorites(): Promise<UserFavorites> {
+    return request<UserFavorites>("/api/profile/favorites");
+  },
+
+  async transcribeAudio(
+    blob: Blob,
+    languageCode = "en-IN",
+  ): Promise<{ text: string; language_code: string }> {
+    const form = new FormData();
+    form.append("file", blob, "recording.webm");
+    form.append("language_code", languageCode);
+
+    const headers: Record<string, string> = {};
+    const token = getStoredToken();
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+
+    const res = await fetch(`${API_BASE}/api/voice/transcribe`, {
+      method: "POST",
+      headers,
+      body: form,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const msg =
+        (typeof data?.message === "string" && data.message) ||
+        "Could not transcribe audio.";
+      throw new ApiError(msg, res.status, data?.error);
+    }
+    return data as { text: string; language_code: string };
+  },
+
+  speakText(
+    text: string,
+    languageCode = "en-IN",
+  ): Promise<{ audio_base64: string; format: string }> {
+    return request<{ audio_base64: string; format: string }>("/api/voice/speak", {
+      method: "POST",
+      body: JSON.stringify({ text: text.slice(0, 500), language_code: languageCode }),
     });
   },
 

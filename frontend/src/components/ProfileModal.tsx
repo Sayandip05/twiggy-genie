@@ -80,7 +80,7 @@ export function ProfileModal({ open, onClose, user, onAuthChange }: ProfileModal
       setPassword("");
       setNotice(mode === "login" ? "Signed in." : "Account created.");
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Could not reach the server.");
+      setError(err instanceof ApiError ? err.message : "Couldn't connect right now. Please try again.");
     } finally {
       setBusy(false);
     }
@@ -146,7 +146,7 @@ export function ProfileModal({ open, onClose, user, onAuthChange }: ProfileModal
           </div>
           <div>
             <h2 className="text-lg font-semibold leading-tight">
-              {user ? "Food Profile & Guardrails" : "Twiggy Genie Account"}
+              {user ? "Your Food Profile" : "Twiggy Genie Account"}
             </h2>
             <p className="text-xs text-[#8b858d]">
               {user
@@ -336,7 +336,7 @@ export function ProfileModal({ open, onClose, user, onAuthChange }: ProfileModal
               </div>
               <div>
                 <label className="mb-1 block text-xs font-medium text-[#66616a]">
-                  Diet guardrail
+                  Diet preference
                 </label>
                 <select
                   value={diet}
@@ -367,7 +367,7 @@ export function ProfileModal({ open, onClose, user, onAuthChange }: ProfileModal
 
             <div>
               <label className="mb-1.5 block text-xs font-medium text-[#66616a]">
-                Allergens to strictly block
+                Allergies to avoid
               </label>
               <div className="flex flex-wrap gap-1.5">
                 {ALLERGENS.map((item) => {
