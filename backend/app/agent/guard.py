@@ -9,7 +9,7 @@ confirmation when the order total exceeds Rs 2,000).
 import re
 from dataclasses import dataclass
 
-# Negative or modifying words that invalidate a casual "yes" (e.g. "yes, but change it").
+# Words that qualify or negate an approval (e.g. "yes, but change it").
 _BLOCKING_WORDS_RE = re.compile(
     r"\b("
     r"no|nope|nah|not|don't|dont|wait|hold|stop|cancel|never|maybe|later|"
@@ -77,7 +77,7 @@ class PendingPreviewState:
         self.confirmation_id = confirmation_id
         self.total_inr = total_inr
         self.requires_extra_confirmation = requires_extra_confirmation
-        # Reset approval counter: the user MUST reply "yes" in a NEW turn after seeing this preview.
+        # Reset approvals so the user must confirm in a new turn after seeing this preview.
         self.yes_turns_after_preview = 0
         self.existed_before_current_turn = False
 

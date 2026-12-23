@@ -72,10 +72,12 @@ twiggy-genie/
 - [x] **M5** Guardrails in code (allergen & diet checks at add/preview/place, >₹2,000 re-confirmation, prompt-injection defense)
 - [x] **M6** Evals (25 sample intents end-to-end with honest metrics below)
 
-### Good to Have
+### Good to Have & Bonus
 - [x] **G1** Streaming replies with readable tool-call trace
-- [ ] **G2** Preference memory from past orders
+- [x] **G2** Preference memory from past orders (`GET /api/profile/favorites`, `"Your usual"` chip & prompt context)
 - [ ] **G3** Live order tracking pushed into chat (SSE / WebSocket) — *manual refresh button is live*
+- [x] **Bonus — Voice ordering (speech in & out)** via Sarvam AI (`saaras:v4` STT + `bulbul:v4-flash` TTS)
+- [x] **Bonus — Hinglish** (prompt guidance, Hinglish confirmations in `guard.py`, Indian-accent voice models)
 
 ---
 

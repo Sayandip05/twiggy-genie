@@ -171,7 +171,7 @@ async def test_mcp_full_contract_and_security_flow(live_mcp_server) -> None:
             assert "user_id" not in props
             assert "price" not in props
 
-        # 2. Search restaurants excludes untrusted description (prompt-injection defense)
+        # 2. search_restaurants omits restaurant descriptions.
         search_res = await session.call_tool(
             "search_restaurants",
             {"city": "Bengaluru", "max_price": 350, "limit": 20},

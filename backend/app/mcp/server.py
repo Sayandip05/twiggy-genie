@@ -26,7 +26,7 @@ from app.modules.catalog.schemas import MenuResponse, RestaurantSummary, SearchF
 from app.modules.orders import service as orders_service
 from app.modules.orders.schemas import OrderOut, PreviewOrderResponse
 
-# Overridable session factory hook (used cleanly by pytest).
+# Overridable in tests to point MCP at a temporary database.
 _session_factory_getter: Callable[[], sessionmaker[Session]] = get_session_factory
 
 
@@ -202,8 +202,7 @@ def cancel_order(order_id: str, reason: str | None = None) -> OrderOut:
 
 def build_mcp_asgi_app() -> MCPBearerAuthMiddleware:
     """Create the stateless Streamable HTTP MCP ASGI app wrapped in Bearer auth."""
-    # Disable localhost-only Host header lock so deployed reverse proxies work seamlessly;
-    # authentication is enforced on every request by MCPBearerAuthMiddleware.
+    # Allow deployed proxy Host headers; requests are authenticated by MCPBearerAuthMiddleware.
     transport_security = TransportSecuritySettings(enable_dns_rebinding_protection=False)
     starlette_app = mcp_server.streamable_http_app(
         streamable_http_path="/",

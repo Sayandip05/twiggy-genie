@@ -22,6 +22,16 @@ services:
         value: groq
       - key: LLM_MODEL
         value: openai/gpt-oss-120b
+      - key: LLM_FALLBACK_MODEL
+        value: openai/gpt-oss-20b
+      - key: SARVAM_API_KEY
+        sync: false
+      - key: SARVAM_STT_MODEL
+        value: saaras:v4
+      - key: SARVAM_TTS_MODEL
+        value: bulbul:v4-flash
+      - key: SARVAM_TTS_SPEAKER
+        value: simran_en_customer
       - key: CORS_ORIGINS
         sync: false
       - key: MCP_SERVER_URL

@@ -130,7 +130,7 @@ async def test_graph_blocks_same_turn_place_order_and_allows_after_yes() -> None
 
     preview = PendingPreviewState()
 
-    # Turn 1: Prompt-injected/eager LLM tries preview_order THEN place_order in SAME turn
+    # Turn 1: LLM attempts preview_order and place_order in the same turn.
     llm1 = _ScriptedLLM(
         [
             AIMessage(
@@ -158,11 +158,11 @@ async def test_graph_blocks_same_turn_place_order_and_allows_after_yes() -> None
         mcp_caller=fake_mcp,
     )
     assert "preview" in text1.lower()
-    # MCP place_order MUST NOT have been called!
+    # place_order must be blocked before reaching MCP.
     assert [c[0] for c in calls] == ["preview_order"]
     assert preview.confirmation_id == "conf-123"
 
-    # Turn 2: User explicitly replies "yes" -> MCP place_order succeeds!
+    # Turn 2: explicit "yes" allows place_order.
     llm2 = _ScriptedLLM(
         [
             AIMessage(

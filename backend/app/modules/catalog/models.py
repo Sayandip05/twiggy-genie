@@ -45,7 +45,7 @@ class Dish(Base):
     __tablename__ = "dishes"
     __table_args__ = (
         CheckConstraint("veg_type IN ('veg', 'egg', 'nonveg')", name="ck_dishes_veg_type_valid"),
-        # Dataset actually contains spice_level 0 (e.g., desserts) through 5.
+        # Range 0-5 covers non-spicy items (e.g. desserts) in the seed dataset.
         CheckConstraint("spice_level BETWEEN 0 AND 5", name="ck_dishes_spice_level_range"),
         CheckConstraint("price > 0", name="ck_dishes_price_positive"),
         CheckConstraint("prep_minutes >= 0", name="ck_dishes_prep_minutes_nonneg"),

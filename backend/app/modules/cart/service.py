@@ -17,7 +17,7 @@ from app.modules.safety.service import (
     sanitize_untrusted_text,
 )
 
-# Simple, transparent delivery pricing: Rs 29 below Rs 500, free at Rs 500+.
+# Flat Rs 29 delivery below Rs 500; free at Rs 500 and above.
 FLAT_DELIVERY_FEE_INR = 29
 FREE_DELIVERY_MIN_INR = 500
 
@@ -144,7 +144,7 @@ def add_to_cart(db: Session, user: User, *, dish_id: str, quantity: int = 1) -> 
 
     dish, restaurant = catalog_service.get_dish_with_restaurant(db, dish_id)
 
-    # Gate 1 of 3: enforce closed-restaurant, diet, and allergen rules at add_to_cart.
+    # Check restaurant status, diet, and allergens before mutating the cart.
     safety = check_dish_safety(
         user_diet=user.diet,
         user_allergens=user.allergens,

@@ -63,7 +63,6 @@ def test_alembic_upgrade_downgrade_and_seed_idempotent(tmp_path: Path) -> None:
     cfg.set_main_option("script_location", str(BACKEND_DIR / "alembic"))
     cfg.set_main_option("sqlalchemy.url", db_url)
 
-    # Upgrade to head cleanly
     command.upgrade(cfg, "head")
 
     engine = create_engine(db_url)
@@ -82,7 +81,7 @@ def test_alembic_upgrade_downgrade_and_seed_idempotent(tmp_path: Path) -> None:
         assert session.scalar(select(func.count(Restaurant.id))) == 120
         assert session.scalar(select(func.count(Dish.id))) == 3000
 
-        # Key fixed IDs expected by automated tests
+        # Fixed seed IDs referenced by contract tests.
         r1 = session.get(Restaurant, "R001")
         d1 = session.get(Dish, "D0001")
         assert r1 is not None and r1.city == "Bengaluru"
@@ -94,7 +93,6 @@ def test_alembic_upgrade_downgrade_and_seed_idempotent(tmp_path: Path) -> None:
         )
         assert closed_count == 9
 
-    # Downgrade cleanly back to base
     command.downgrade(cfg, "base")
     engine.dispose()
 
