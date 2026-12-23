@@ -36,6 +36,9 @@ class PreviewOrderResponse(BaseModel):
     delivery_address: str
     requires_extra_confirmation: bool
     extra_confirmation_reason: str | None = None
+    default_budget_inr: int
+    exceeds_budget: bool
+    budget_warning: str | None = None
     expires_at: datetime
 
 

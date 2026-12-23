@@ -29,6 +29,7 @@ from app.modules.orders.schemas import (
 from app.modules.safety.service import (
     check_dish_safety,
     check_restaurant_open,
+    evaluate_budget,
     requires_extra_confirmation,
     sanitize_untrusted_text,
 )
@@ -203,6 +204,10 @@ def preview_order(db: Session, user: User) -> PreviewOrderResponse:
         cart_out.total_inr,
         settings.extra_confirmation_threshold_inr,
     )
+    exceeds_budget, budget_warning = evaluate_budget(
+        cart_out.total_inr,
+        user.default_budget,
+    )
     confirmation = repository.create_confirmation(
         db,
         OrderConfirmation(
@@ -242,6 +247,9 @@ def preview_order(db: Session, user: User) -> PreviewOrderResponse:
         delivery_address=delivery_address,
         requires_extra_confirmation=needs_extra,
         extra_confirmation_reason=extra_reason,
+        default_budget_inr=user.default_budget,
+        exceeds_budget=exceeds_budget,
+        budget_warning=budget_warning,
         expires_at=expires_at,
     )
 

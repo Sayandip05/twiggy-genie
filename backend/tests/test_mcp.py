@@ -243,10 +243,15 @@ async def test_mcp_full_contract_and_security_flow(live_mcp_server) -> None:
         cart_data = _parse_tool_payload(await session.call_tool("view_cart", {}))
         assert cart_data["item_count"] == 1
         assert cart_data["items"][0]["unit_price_inr"] == safe_dish["price"]
+        assert cart_data["default_budget_inr"] == 500
+        assert isinstance(cart_data["exceeds_budget"], bool)
 
         preview_data = _parse_tool_payload(await session.call_tool("preview_order", {}))
         conf_id = preview_data["confirmation_id"]
         assert conf_id
+        assert preview_data["default_budget_inr"] == 500
+        assert isinstance(preview_data["exceeds_budget"], bool)
+        assert "budget_warning" in preview_data
 
         fake_place = await session.call_tool("place_order", {"confirmation_id": "fake-id"})
         assert fake_place.is_error

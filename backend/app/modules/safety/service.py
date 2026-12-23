@@ -245,6 +245,16 @@ def requires_extra_confirmation(total_inr: int, threshold_inr: int = 2000) -> bo
     return total_inr > threshold_inr
 
 
+def evaluate_budget(total_inr: int, default_budget_inr: int) -> tuple[bool, str | None]:
+    """Return a non-blocking warning when total exceeds the user's default budget."""
+    if total_inr > default_budget_inr:
+        return (
+            True,
+            f"Order total ₹{total_inr} is above your default budget of ₹{default_budget_inr}.",
+        )
+    return False, None
+
+
 def sanitize_untrusted_text(text: str | None, max_len: int = 120) -> str:
     """Clean control characters and collapse whitespace in untrusted catalog text."""
     if not text:

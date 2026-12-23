@@ -114,6 +114,16 @@ function PreviewCard({
         </div>
       </div>
 
+      {preview.exceeds_budget && (
+        <div className="mt-2 flex items-start gap-1.5 rounded-xl bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-800">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <span>
+            {preview.budget_warning ||
+              `Above your ₹${preview.default_budget_inr} budget.`}
+          </span>
+        </div>
+      )}
+
       {preview.requires_extra_confirmation && (
         <div className="mt-2 flex items-start gap-1.5 rounded-xl bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-800">
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />

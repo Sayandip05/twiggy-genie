@@ -369,3 +369,52 @@ def test_cart_service_enforces_quantity_cap(env) -> None:
 
         removed = cart_service.update_item_quantity(db, user, dish_id=safe.id, quantity=0)
         assert removed.item_count == 0
+
+
+def test_budget_warning_is_non_blocking_on_order_placement(env) -> None:
+    client, sf = env
+    headers = _eval_headers(client, diet="nonveg", allergens=[], budget=500)
+
+    with sf() as db:
+        dish = db.scalar(
+            select(Dish)
+            .join(Restaurant, Dish.restaurant_id == Restaurant.id)
+            .where(Restaurant.is_open.is_(True), Dish.price >= 280, Dish.price <= 350)
+        )
+        assert dish is not None
+        dish_id, dish_price = dish.id, dish.price
+
+    # Single dish (<= 500 including delivery fee): exceeds_budget is False.
+    cart_low = client.post(
+        "/api/cart/items", json={"dish_id": dish_id, "quantity": 1}, headers=headers
+    ).json()
+    assert cart_low["default_budget_inr"] == 500
+    assert cart_low["total_inr"] <= 500
+    assert cart_low["exceeds_budget"] is False
+    assert cart_low["budget_warning"] is None
+
+    # Two dishes (560..700, > budget 500 but <= 2000): warns without extra confirmation.
+    cart_high = client.post(
+        "/api/cart/items", json={"dish_id": dish_id, "quantity": 1}, headers=headers
+    ).json()
+    assert cart_high["total_inr"] == dish_price * 2
+    assert 500 < cart_high["total_inr"] <= 2000
+    assert cart_high["default_budget_inr"] == 500
+    assert cart_high["exceeds_budget"] is True
+    assert cart_high["budget_warning"] is not None
+    assert cart_high["requires_extra_confirmation"] is False
+
+    prev = client.post("/api/orders/preview", headers=headers).json()
+    assert prev["default_budget_inr"] == 500
+    assert prev["exceeds_budget"] is True
+    assert prev["budget_warning"] is not None
+    assert prev["requires_extra_confirmation"] is False
+
+    # Places normally with a valid confirmation_id and extra_confirmation=False.
+    placed = client.post(
+        "/api/orders",
+        json={"confirmation_id": prev["confirmation_id"], "extra_confirmation": False},
+        headers=headers,
+    )
+    assert placed.status_code == 201
+    assert placed.json()["status"] == "PLACED"

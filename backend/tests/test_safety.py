@@ -7,6 +7,7 @@ from app.modules.safety.service import (
     check_diet,
     check_dish_safety,
     check_restaurant_open,
+    evaluate_budget,
     normalize_allergens,
     requires_extra_confirmation,
     sanitize_untrusted_text,
@@ -96,6 +97,11 @@ def test_check_restaurant_open_and_combined_safety() -> None:
 def test_budget_threshold_and_sanitize_untrusted_text() -> None:
     assert requires_extra_confirmation(2000) is False
     assert requires_extra_confirmation(2001) is True
+    assert evaluate_budget(499, 500) == (False, None)
+    assert evaluate_budget(500, 500) == (False, None)
+    exceeded, warning = evaluate_budget(600, 500)
+    assert exceeded is True
+    assert warning is not None and "600" in warning and "500" in warning
     cleaned = sanitize_untrusted_text("  Hello\x00\n\tWorld  ", max_len=20)
     assert cleaned == "Hello World"
     assert len(sanitize_untrusted_text("a" * 200, max_len=50)) == 50

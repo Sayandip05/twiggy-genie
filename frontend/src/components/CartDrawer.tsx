@@ -191,6 +191,16 @@ export function CartDrawer({
                 <p className="text-xs text-[#8b858d]">Estimated delivery: ~{cart.eta_minutes} mins</p>
               )}
 
+              {cart?.exceeds_budget && (
+                <div className="flex items-start gap-2 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <span>
+                    {cart.budget_warning ||
+                      `This total is above your ₹${cart.default_budget_inr} budget.`}
+                  </span>
+                </div>
+              )}
+
               {cart?.requires_extra_confirmation && (
                 <div className="flex items-start gap-2 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800">
                   <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />

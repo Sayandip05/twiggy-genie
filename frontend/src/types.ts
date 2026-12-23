@@ -81,6 +81,9 @@ export interface CartData {
   total_inr: number;
   eta_minutes: number | null;
   requires_extra_confirmation: boolean;
+  default_budget_inr?: number;
+  exceeds_budget?: boolean;
+  budget_warning?: string | null;
 }
 
 export interface PreviewItem {
@@ -104,6 +107,9 @@ export interface PreviewData {
   delivery_address: string;
   requires_extra_confirmation: boolean;
   extra_confirmation_reason?: string | null;
+  default_budget_inr?: number;
+  exceeds_budget?: boolean;
+  budget_warning?: string | null;
   expires_at: string;
 }
 

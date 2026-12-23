@@ -13,6 +13,7 @@ from app.modules.cart.schemas import CartItemOut, CartOut
 from app.modules.catalog import service as catalog_service
 from app.modules.safety.service import (
     check_dish_safety,
+    evaluate_budget,
     requires_extra_confirmation,
     sanitize_untrusted_text,
 )
@@ -69,6 +70,9 @@ def get_cart_state_in_tx(db: Session, user: User) -> tuple[Cart, CartOut]:
             total_inr=0,
             eta_minutes=None,
             requires_extra_confirmation=False,
+            default_budget_inr=user.default_budget,
+            exceeds_budget=False,
+            budget_warning=None,
         )
 
     dishes_map = catalog_service.get_dishes_by_ids(db, [i.dish_id for i in cart_items])
@@ -113,6 +117,7 @@ def get_cart_state_in_tx(db: Session, user: User) -> tuple[Cart, CartOut]:
             restaurant, max_prep, user
         )
 
+    exceeds_budget, budget_warning = evaluate_budget(total, user.default_budget)
     return cart, CartOut(
         cart_id=cart.id,
         restaurant_id=cart.restaurant_id,
@@ -130,6 +135,9 @@ def get_cart_state_in_tx(db: Session, user: User) -> tuple[Cart, CartOut]:
         requires_extra_confirmation=requires_extra_confirmation(
             total, settings.extra_confirmation_threshold_inr
         ),
+        default_budget_inr=user.default_budget,
+        exceeds_budget=exceeds_budget,
+        budget_warning=budget_warning,
     )
 
 

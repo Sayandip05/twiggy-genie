@@ -44,3 +44,6 @@ class CartOut(BaseModel):
     total_inr: int
     eta_minutes: int | None
     requires_extra_confirmation: bool
+    default_budget_inr: int
+    exceeds_budget: bool
+    budget_warning: str | None = None
