@@ -1,10 +1,12 @@
 """HTTP routes for restaurant search and menu browsing."""
 
-from fastapi import APIRouter, Depends, Header, Query
+from fastapi import APIRouter, Depends, Query
+from fastapi.security import HTTPAuthorizationCredentials
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.modules.auth import service as auth_service
+from app.modules.auth.dependencies import bearer_scheme
 from app.modules.auth.models import User
 from app.modules.catalog import service
 from app.modules.catalog.schemas import (
@@ -18,15 +20,12 @@ router = APIRouter(prefix="/api/restaurants", tags=["catalog"])
 
 
 def _optional_user(
-    authorization: str | None = Header(default=None),
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
     db: Session = Depends(get_db),
 ) -> User | None:
-    if not authorization:
+    if credentials is None or credentials.scheme.lower() != "bearer" or not credentials.credentials:
         return None
-    parts = authorization.split(" ", 1)
-    if len(parts) != 2 or parts[0].lower() != "bearer" or not parts[1].strip():
-        return None
-    return auth_service.authenticate_token(db, parts[1].strip())
+    return auth_service.authenticate_token(db, credentials.credentials.strip())
 
 
 @router.get("", response_model=list[RestaurantSummary | RestaurantDetail])

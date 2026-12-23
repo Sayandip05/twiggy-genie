@@ -21,6 +21,7 @@ from app.modules.auth.dependencies import (
     get_current_user,
 )
 from app.modules.auth.models import User
+from app.modules.orders import service as orders_service
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/chat", tags=["chat"])
@@ -55,6 +56,15 @@ async def chat_stream(
     db.commit()
 
     session = get_or_create_session(current_user.id, payload.session_id)
+    favorites = orders_service.get_user_favorites(db, current_user, limit=3)
+    favorites_summary = (
+        ", ".join(
+            f"{d.dish_name} at {d.restaurant_name} ({d.order_count}x)"
+            for d in favorites.dishes
+        )
+        if favorites.dishes
+        else None
+    )
 
     async def event_generator() -> AsyncIterator[str]:
         import asyncio
@@ -73,9 +83,10 @@ async def chat_stream(
                     user_text=payload.message.strip(),
                     preview_state=session.preview,
                     emit=emit,
+                    favorites_summary=favorites_summary,
                 )
                 session.messages = updated_msgs
-                # Stream reply in clean word chunks for smooth UI rendering.
+                # Emit reply in small chunks for incremental rendering.
                 if final_text:
                     chunk_size = 24
                     for start in range(0, len(final_text), chunk_size):

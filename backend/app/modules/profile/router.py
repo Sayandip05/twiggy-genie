@@ -6,6 +6,8 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.modules.auth.dependencies import get_current_user
 from app.modules.auth.models import User
+from app.modules.orders import service as orders_service
+from app.modules.orders.schemas import UserFavoritesOut
 from app.modules.profile import service
 from app.modules.profile.schemas import ProfileResponse, ProfileUpdateRequest
 
@@ -25,3 +27,11 @@ def patch_profile(
 ) -> ProfileResponse:
     updated = service.update_profile(db, current_user, payload)
     return ProfileResponse.model_validate(updated)
+
+
+@router.get("/favorites", response_model=UserFavoritesOut)
+def get_favorites(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> UserFavoritesOut:
+    return orders_service.get_user_favorites(db, current_user, limit=3)

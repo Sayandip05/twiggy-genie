@@ -89,3 +89,24 @@ def add_order_event(db: Session, event: OrderEvent) -> OrderEvent:
     db.add(event)
     db.flush()
     return event
+
+
+def get_past_ordered_dish_counts(
+    db: Session,
+    *,
+    user_id: str,
+    limit: int = 10,
+) -> list[tuple[str, str, str, int]]:
+    """Return (dish_id, dish_name, restaurant_id, order_count) from non-cancelled orders."""
+    from sqlalchemy import func
+
+    order_count = func.count(OrderItem.id).label("order_count")
+    stmt = (
+        select(OrderItem.dish_id, OrderItem.dish_name, Order.restaurant_id, order_count)
+        .join(Order, OrderItem.order_id == Order.id)
+        .where(Order.user_id == user_id, Order.status != "CANCELLED")
+        .group_by(OrderItem.dish_id, OrderItem.dish_name, Order.restaurant_id)
+        .order_by(order_count.desc(), OrderItem.dish_id.asc())
+        .limit(limit)
+    )
+    return [(row[0], row[1], row[2], int(row[3])) for row in db.execute(stmt).all()]

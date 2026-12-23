@@ -19,7 +19,13 @@ from app.modules.cart import service as cart_service
 from app.modules.catalog import service as catalog_service
 from app.modules.orders import repository
 from app.modules.orders.models import Order, OrderConfirmation, OrderEvent, OrderItem
-from app.modules.orders.schemas import OrderOut, PreviewItemOut, PreviewOrderResponse
+from app.modules.orders.schemas import (
+    FavoriteDishOut,
+    OrderOut,
+    PreviewItemOut,
+    PreviewOrderResponse,
+    UserFavoritesOut,
+)
 from app.modules.safety.service import (
     check_dish_safety,
     check_restaurant_open,
@@ -111,7 +117,7 @@ def _verify_cart_safety(db: Session, user: User, restaurant_id: str, dish_ids: l
 
 
 def invalidate_pending_confirmations(db: Session, *, user_id: str, cart_id: str) -> None:
-    """Called by cart.service on every cart mutation (Rule #6)."""
+    """Invalidate pending confirmations after any cart mutation."""
     repository.invalidate_pending_confirmations(
         db,
         user_id=user_id,
@@ -121,7 +127,7 @@ def invalidate_pending_confirmations(db: Session, *, user_id: str, cart_id: str)
 
 
 def _advance_order_status_if_due(db: Session, order: Order) -> bool:
-    """Deterministic time-based simulator: advances order state on read without flaky threads."""
+    """Advance order status based on elapsed time since creation."""
     if order.status in {"DELIVERED", "CANCELLED"}:
         return False
 
@@ -156,13 +162,13 @@ def _advance_order_status_if_due(db: Session, order: Order) -> bool:
 
 
 def preview_order(db: Session, user: User) -> PreviewOrderResponse:
-    """Validate cart (Gate 2 of 3) and create a single-use, short-lived confirmation ID."""
+    """Re-validate the cart and issue a short-lived, single-use confirmation ID."""
     settings = get_settings()
     cart, cart_out = cart_service.get_cart_state_in_tx(db, user)
     if not cart_out.items or not cart_out.restaurant_id:
         raise ConflictError("Your cart is empty. Add at least one dish before previewing.")
 
-    # Gate 2 of 3: re-check open status, diet, and allergens across all items.
+    # Re-check restaurant status and safety rules before issuing confirmation.
     _verify_cart_safety(
         db,
         user,
@@ -304,7 +310,7 @@ def place_order(
             "Cart contents or server prices changed since preview_order. Please preview again."
         )
 
-    # Gate 3 of 3: re-check open status, diet, and allergens right before committing the order.
+    # Final safety check immediately before committing the order.
     _verify_cart_safety(
         db,
         user,
@@ -436,3 +442,61 @@ def cancel_order(
     reloaded = repository.get_order_for_user(db, order_id=order_id, user_id=user.id)
     assert reloaded is not None
     return OrderOut.model_validate(reloaded)
+
+
+def get_user_favorites(db: Session, user: User, *, limit: int = 3) -> UserFavoritesOut:
+    """Return top safe past dishes/restaurant strictly scoped to this user."""
+    raw_rows = repository.get_past_ordered_dish_counts(db, user_id=user.id, limit=12)
+    if not raw_rows:
+        return UserFavoritesOut()
+
+    dish_ids = [row[0] for row in raw_rows]
+    dishes_map = catalog_service.get_dishes_by_ids(db, dish_ids)
+    safe_dishes: list[FavoriteDishOut] = []
+    restaurant_counts: dict[str, tuple[str, int]] = {}
+
+    for dish_id, dish_name, restaurant_id, count in raw_rows:
+        dish = dishes_map.get(dish_id)
+        restaurant = catalog_service.get_restaurant_by_id(db, restaurant_id)
+        if dish is None or restaurant is None:
+            continue
+        # Never suggest a past dish if the user later changed diet/allergens.
+        safety = check_dish_safety(
+            user_diet=user.diet,
+            user_allergens=user.allergens,
+            dish_veg_type=dish.veg_type,
+            jain_friendly=dish.jain_friendly,
+            dish_allergens=dish.allergens,
+            restaurant_is_open=True,
+        )
+        if not safety.allowed:
+            continue
+
+        rest_name = sanitize_untrusted_text(restaurant.name, max_len=160)
+        prev_name, prev_cnt = restaurant_counts.get(restaurant_id, (rest_name, 0))
+        restaurant_counts[restaurant_id] = (prev_name, prev_cnt + count)
+
+        if len(safe_dishes) < limit:
+            safe_dishes.append(
+                FavoriteDishOut(
+                    dish_id=dish.id,
+                    dish_name=sanitize_untrusted_text(dish_name, max_len=160),
+                    restaurant_id=restaurant_id,
+                    restaurant_name=rest_name,
+                    order_count=count,
+                )
+            )
+
+    top_rest_id = None
+    top_rest_name = None
+    if restaurant_counts:
+        top_rest_id, (top_rest_name, _) = max(
+            restaurant_counts.items(),
+            key=lambda kv: kv[1][1],
+        )
+
+    return UserFavoritesOut(
+        top_restaurant_id=top_rest_id,
+        top_restaurant_name=top_rest_name,
+        dishes=safe_dishes,
+    )

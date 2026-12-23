@@ -18,6 +18,7 @@ from app.modules.cart.router import router as cart_router
 from app.modules.catalog.router import router as catalog_router
 from app.modules.orders.router import router as orders_router
 from app.modules.profile.router import router as profile_router
+from app.modules.voice.router import router as voice_router
 
 
 class _McpTrailingSlashMiddleware:
@@ -80,6 +81,7 @@ def create_app(*, enable_mcp: bool = True) -> FastAPI:
     app.include_router(catalog_router)
     app.include_router(cart_router)
     app.include_router(orders_router)
+    app.include_router(voice_router)
     app.include_router(chat_router)
 
     if mcp_asgi_app is not None:

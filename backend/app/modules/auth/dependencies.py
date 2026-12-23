@@ -1,12 +1,15 @@
 """FastAPI dependencies for bearer-token authentication and client IP extraction."""
 
-from fastapi import Depends, Header, Request
+from fastapi import Depends, Request
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.errors import UnauthorizedError
 from app.modules.auth import service
 from app.modules.auth.models import User
+
+bearer_scheme = HTTPBearer(auto_error=False)
 
 
 def get_client_ip(request: Request) -> str:
@@ -18,13 +21,12 @@ def get_client_ip(request: Request) -> str:
     return "unknown"
 
 
-def extract_bearer_token(authorization: str | None = Header(default=None)) -> str:
-    if not authorization:
+def extract_bearer_token(
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+) -> str:
+    if credentials is None or credentials.scheme.lower() != "bearer" or not credentials.credentials:
         raise UnauthorizedError("Authorization header with Bearer token is required.")
-    parts = authorization.split(" ", 1)
-    if len(parts) != 2 or parts[0].lower() != "bearer" or not parts[1].strip():
-        raise UnauthorizedError("Authorization header must use 'Bearer <token>'.")
-    return parts[1].strip()
+    return credentials.credentials.strip()
 
 
 def get_current_user(

@@ -88,3 +88,17 @@ class OrderOut(BaseModel):
     updated_at: datetime
     items: list[OrderItemOut]
     events: list[OrderEventOut]
+
+
+class FavoriteDishOut(BaseModel):
+    dish_id: str
+    dish_name: str
+    restaurant_id: str
+    restaurant_name: str
+    order_count: int
+
+
+class UserFavoritesOut(BaseModel):
+    top_restaurant_id: str | None = None
+    top_restaurant_name: str | None = None
+    dishes: list[FavoriteDishOut] = Field(default_factory=list)

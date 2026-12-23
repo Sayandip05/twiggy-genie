@@ -36,6 +36,7 @@ class Settings(BaseSettings):
     auth_signup_rate_limit_per_min: int = 10
     auth_login_rate_limit_per_min: int = 20
     chat_rate_limit_per_min: int = 30
+    voice_rate_limit_per_min: int = 20
 
     # Order guardrails & confirmation rules
     confirmation_ttl_minutes: int = 10
@@ -53,9 +54,16 @@ class Settings(BaseSettings):
     # LLM (Groq)
     llm_provider: str = "groq"
     llm_model: str = "openai/gpt-oss-120b"
+    llm_fallback_model: str = "openai/gpt-oss-20b"
     groq_api_key: str = ""
 
-    # Optional LangSmith tracing (disabled until API key is added)
+    # Voice (Sarvam AI STT/TTS)
+    sarvam_api_key: str = ""
+    sarvam_stt_model: str = "saaras:v4"
+    sarvam_tts_model: str = "bulbul:v4-flash"
+    sarvam_tts_speaker: str = "simran_en_customer"
+
+    # LangSmith tracing (optional)
     langsmith_tracing: bool = False
     langsmith_api_key: str = ""
     langsmith_project: str = "twiggy-genie"
