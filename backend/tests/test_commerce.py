@@ -10,8 +10,10 @@ from sqlalchemy.orm import sessionmaker
 
 from app.core.config import get_settings
 from app.core.database import get_db
-from app.core.models import Base, Dish, Order, OrderConfirmation, Restaurant
+from app.core.errors import ConflictError
+from app.core.models import Base, Dish, Order, OrderConfirmation, Restaurant, User
 from app.main import create_app
+from app.modules.cart import service as cart_service
 from scripts.seed import seed_catalog
 
 
@@ -337,3 +339,33 @@ def test_cross_user_isolation_and_order_simulator_and_cancel(env, monkeypatch) -
         "OUT_FOR_DELIVERY",
         "DELIVERED",
     ]
+
+
+def test_cart_service_enforces_quantity_cap(env) -> None:
+    client, sf = env
+    _eval_headers(client, diet="nonveg", allergens=[])
+    safe, _ = _find_dish(sf, is_open=True, veg_type="veg")
+
+    with sf() as db:
+        user = db.scalar(select(User))
+        assert user is not None
+
+        for bad_qty in (0, -1, 21, 100000):
+            with pytest.raises(ConflictError):
+                cart_service.add_to_cart(db, user, dish_id=safe.id, quantity=bad_qty)
+
+        # Cumulative add 15 + 10 exceeds 20 and leaves quantity unchanged at 15.
+        cart = cart_service.add_to_cart(db, user, dish_id=safe.id, quantity=15)
+        assert cart.item_count == 15
+        with pytest.raises(ConflictError):
+            cart_service.add_to_cart(db, user, dish_id=safe.id, quantity=10)
+        assert cart_service.view_cart(db, user).item_count == 15
+
+        # update_item_quantity enforces -1 and > 20, while 0 removes the item.
+        for bad_qty in (-1, 21, 100000):
+            with pytest.raises(ConflictError):
+                cart_service.update_item_quantity(db, user, dish_id=safe.id, quantity=bad_qty)
+        assert cart_service.view_cart(db, user).item_count == 15
+
+        removed = cart_service.update_item_quantity(db, user, dish_id=safe.id, quantity=0)
+        assert removed.item_count == 0

@@ -20,6 +20,7 @@ from app.modules.safety.service import (
 # Flat Rs 29 delivery below Rs 500; free at Rs 500 and above.
 FLAT_DELIVERY_FEE_INR = 29
 FREE_DELIVERY_MIN_INR = 500
+MAX_ITEM_QUANTITY = 20
 
 
 def compute_delivery_fee(subtotal_inr: int) -> int:
@@ -139,8 +140,8 @@ def view_cart(db: Session, user: User) -> CartOut:
 
 
 def add_to_cart(db: Session, user: User, *, dish_id: str, quantity: int = 1) -> CartOut:
-    if quantity <= 0:
-        raise ConflictError("Quantity must be at least 1.")
+    if quantity < 1 or quantity > MAX_ITEM_QUANTITY:
+        raise ConflictError(f"Quantity must be between 1 and {MAX_ITEM_QUANTITY}.")
 
     dish, restaurant = catalog_service.get_dish_with_restaurant(db, dish_id)
 
@@ -171,6 +172,11 @@ def add_to_cart(db: Session, user: User, *, dish_id: str, quantity: int = 1) -> 
     if existing is None:
         repository.add_cart_item(db, cart.id, dish.id, quantity)
     else:
+        if existing.quantity + quantity > MAX_ITEM_QUANTITY:
+            raise ConflictError(
+                f"Cannot exceed {MAX_ITEM_QUANTITY} of the same dish in your cart "
+                f"(currently {existing.quantity})."
+            )
         existing.quantity += quantity
         db.add(existing)
         db.flush()
@@ -188,12 +194,15 @@ def update_item_quantity(
     dish_id: str,
     quantity: int,
 ) -> CartOut:
+    if quantity < 0 or quantity > MAX_ITEM_QUANTITY:
+        raise ConflictError(f"Quantity must be between 0 and {MAX_ITEM_QUANTITY}.")
+
     cart = get_or_create_cart(db, user.id)
     item = repository.get_cart_item(db, cart.id, dish_id)
     if item is None:
         raise NotFoundError(f"Dish '{dish_id}' is not in your cart.")
 
-    if quantity <= 0:
+    if quantity == 0:
         repository.delete_cart_item(db, item)
         remaining = repository.list_cart_items(db, cart.id)
         if not remaining:

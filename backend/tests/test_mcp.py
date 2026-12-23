@@ -199,12 +199,40 @@ async def test_mcp_full_contract_and_security_flow(live_mcp_server) -> None:
         assert safe_dish["veg_type"] == "veg"
         assert "peanut" not in safe_dish["allergens"]
 
-        # 4. Allergen trap and closed restaurant rejected over MCP
+        # 4. Allergen trap, closed restaurant, and invalid quantities rejected over MCP
         alg_err = await session.call_tool("add_to_cart", {"dish_id": peanut_veg.id})
         assert alg_err.is_error
 
         closed_err = await session.call_tool("add_to_cart", {"dish_id": closed_veg.id})
         assert closed_err.is_error
+
+        for bad_qty in (0, -1, 21, 100000):
+            qty_err = await session.call_tool(
+                "add_to_cart", {"dish_id": safe_dish["id"], "quantity": bad_qty}
+            )
+            assert qty_err.is_error
+
+        # Cumulative add 15 + 10 exceeds MAX_ITEM_QUANTITY (20) over MCP
+        add_15 = await session.call_tool(
+            "add_to_cart", {"dish_id": safe_dish["id"], "quantity": 15}
+        )
+        assert not add_15.is_error
+        add_10 = await session.call_tool(
+            "add_to_cart", {"dish_id": safe_dish["id"], "quantity": 10}
+        )
+        assert add_10.is_error
+        # Clear token_a's cart before continuing to the single-item checkout flow.
+        with sf() as db:
+            from app.core.security import hash_token
+            from app.modules.auth.models import ApiToken
+            from app.modules.auth.models import User as AuthUser
+            from app.modules.cart import service as cart_service
+
+            tok = db.scalar(select(ApiToken).where(ApiToken.token_hash == hash_token(token_a)))
+            assert tok is not None
+            user_a = db.get(AuthUser, tok.user_id)
+            assert user_a is not None
+            cart_service.clear_cart(db, user_a)
 
         # 5. Add safe dish -> view cart -> preview -> fake confirm fails -> real confirm works
         add_res = await session.call_tool(

@@ -141,7 +141,10 @@ def get_menu(
 
 
 @mcp_server.tool(name="add_to_cart")
-def add_to_cart(dish_id: str, quantity: int = 1) -> CartOut:
+def add_to_cart(
+    dish_id: str,
+    quantity: int = Field(default=1, ge=1, le=20),
+) -> CartOut:
     """Add a dish to the current user's cart (enforces diet, allergen, and open rules)."""
     return _with_user(
         lambda db, user: cart_service.add_to_cart(
