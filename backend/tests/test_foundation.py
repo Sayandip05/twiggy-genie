@@ -41,6 +41,18 @@ def test_database_url_normalization() -> None:
     assert s3.normalized_database_url == "postgresql+psycopg://u:p@host:5432/db"
 
 
+def test_cors_origin_list_strips_spaces_and_trailing_slashes() -> None:
+    s = Settings(
+        _env_file=None,
+        cors_origins=" https://app.example.com/ , http://localhost:5173/// , , / , https://x.io ",
+    )
+    assert s.cors_origin_list == [
+        "https://app.example.com",
+        "http://localhost:5173",
+        "https://x.io",
+    ]
+
+
 def test_argon2_password_and_token_hashing() -> None:
     pw_hash = hash_password("s3cret-pass")
     assert pw_hash.startswith("$argon2")

@@ -70,7 +70,11 @@ class Settings(BaseSettings):
 
     @property
     def cors_origin_list(self) -> list[str]:
-        return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+        return [
+            cleaned
+            for origin in self.cors_origins.split(",")
+            if (cleaned := origin.strip().rstrip("/"))
+        ]
 
     @property
     def normalized_database_url(self) -> str:
