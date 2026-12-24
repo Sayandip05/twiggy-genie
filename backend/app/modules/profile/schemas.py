@@ -34,6 +34,13 @@ class ProfileUpdateRequest(BaseModel):
     allergens: list[str] | None = Field(default=None, max_length=20)
     default_budget: int | None = Field(default=None, gt=0, le=100000)
 
+    @field_validator("city", "diet", "allergens", "default_budget", mode="before")
+    @classmethod
+    def reject_explicit_null(cls, value: object) -> object:
+        if value is None:
+            raise ValueError("This field cannot be null.")
+        return value
+
     @field_validator("city")
     @classmethod
     def clean_city(cls, value: str | None) -> str | None:

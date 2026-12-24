@@ -199,6 +199,56 @@ def test_profile_get_patch_and_forbids_user_id_injection(client_and_session) -> 
     assert body["default_budget"] == 800
 
 
+@pytest.mark.parametrize(
+    "bad_payload",
+    [
+        {"city": None},
+        {"diet": None},
+        {"allergens": None},
+        {"default_budget": None},
+    ],
+)
+def test_profile_patch_rejects_null_for_non_nullable_fields(
+    client_and_session, bad_payload: dict
+) -> None:
+    client, _session_factory = client_and_session
+    res = client.post(
+        "/api/eval/token",
+        json={"diet": "veg", "allergens": ["soy"], "city": "Bengaluru", "budget": 500},
+    )
+    headers = {"Authorization": f"Bearer {res.json()['token']}"}
+
+    patch_res = client.patch("/api/profile", headers=headers, json=bad_payload)
+    assert patch_res.status_code == 422
+
+    # Profile remains unchanged after rejected patch
+    me = client.get("/api/profile", headers=headers).json()
+    assert me["city"] == "Bengaluru"
+    assert me["diet"] == "veg"
+    assert me["allergens"] == ["soy"]
+    assert me["default_budget"] == 500
+
+
+def test_profile_patch_allows_null_for_optional_text_fields(client_and_session) -> None:
+    client, _session_factory = client_and_session
+    res = client.post(
+        "/api/eval/token",
+        json={"diet": "veg", "allergens": ["soy"], "city": "Bengaluru", "budget": 500},
+    )
+    headers = {"Authorization": f"Bearer {res.json()['token']}"}
+
+    patch_res = client.patch(
+        "/api/profile",
+        headers=headers,
+        json={"full_name": None, "address": None},
+    )
+    assert patch_res.status_code == 200
+    body = patch_res.json()
+    assert body["full_name"] is None
+    assert body["address"] is None
+    assert body["city"] == "Bengaluru"
+
+
 def test_rate_limiting_on_eval_and_login(client_and_session, monkeypatch) -> None:
     client, _session_factory = client_and_session
     settings = get_settings()
