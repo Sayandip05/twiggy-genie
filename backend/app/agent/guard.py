@@ -25,6 +25,7 @@ _AFFIRMATIVE_RE = re.compile(
     r"yes|yes\s+please|yes\s+confirm|yes\s+go\s+ahead|yes\s+place\s+(it|the\s+order)|"
     r"yeah|yep|yup|sure|confirm(?:ed)?|please\s+confirm|go\s+ahead|proceed|"
     r"place\s+(it|order|the\s+order|my\s+order)|order\s+it|book\s+it|"
+    r"ok|okay|done|theek\s+hai|"
     r"ok\s+(place\s+it|go\s+ahead|confirm|proceed|order\s+it)|"
     r"okay\s+(place\s+it|go\s+ahead|confirm|proceed|order\s+it)|"
     r"haan|haan\s+ji|ha\s+ji|ji\s+haan|kar\s+do|order\s+kar\s+do|confirm\s+kar\s+do|"
