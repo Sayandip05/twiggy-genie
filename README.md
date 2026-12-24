@@ -15,7 +15,7 @@ Twiggy Genie consists of three pieces:
 - **MCP:** Official Python SDK 2.x (`mcp>=2,<3`, `MCPServer`, Streamable HTTP at `/mcp`)
 - **Agent:** LangGraph + Groq (`openai/gpt-oss-120b`), optional LangSmith tracing
 - **Web:** React 19, Vite, TypeScript, Tailwind CSS v4, `lucide-react`
-- **Tests:** `pytest` (79 tests) + `ruff`
+- **Tests:** `pytest` (84 tests) + `ruff`
 
 ---
 
@@ -75,7 +75,7 @@ twiggy-genie/
 ### Good to Have & Bonus
 - [x] **G1** Streaming replies with readable tool-call trace
 - [x] **G2** Preference memory from past orders (`GET /api/profile/favorites`, `"Your usual"` chip & prompt context)
-- [ ] **G3** Live order tracking pushed into chat (SSE / WebSocket) — *manual refresh button is live*
+- [x] **G3** Live order tracking pushed into chat (authenticated SSE `GET /api/orders/{order_id}/events` with live card updates, status messages, and manual refresh fallback)
 - [x] **Bonus — Voice ordering (speech in & out)** via Sarvam AI (`saaras:v4` STT + `bulbul:v4-flash` TTS)
 - [x] **Bonus — Hinglish** (prompt guidance, Hinglish confirmations in `guard.py`, Indian-accent voice models)
 

@@ -507,3 +507,124 @@ def test_track_order_includes_new_event_with_expire_on_commit_false(env, monkeyp
         "OUT_FOR_DELIVERY",
         "DELIVERED",
     ]
+
+
+def _parse_sse_events(body: str) -> list[tuple[str, dict]]:
+    import json
+
+    parsed: list[tuple[str, dict]] = []
+    for block in body.replace("\r\n", "\n").split("\n\n"):
+        block = block.strip()
+        if not block:
+            continue
+        event_name = "message"
+        data_lines: list[str] = []
+        for line in block.split("\n"):
+            if line.startswith(":"):
+                continue
+            if line.startswith("event:"):
+                event_name = line[6:].strip()
+            elif line.startswith("data:"):
+                data_lines.append(line[5:].strip())
+        if data_lines:
+            parsed.append((event_name, json.loads("\n".join(data_lines))))
+    return parsed
+
+
+def test_order_events_sse_auth_isolation_lifecycle_and_revocation(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    from app.core.database import get_session_factory
+    from app.modules.orders import router as orders_router
+
+    db_file = tmp_path / "test_sse.db"
+    engine = create_engine(
+        f"sqlite:///{db_file}",
+        connect_args={"check_same_thread": False},
+    )
+    Base.metadata.create_all(engine)
+    sf = sessionmaker(
+        bind=engine,
+        autoflush=False,
+        autocommit=False,
+        expire_on_commit=False,
+    )
+    with sf() as db:
+        seed_catalog(db)
+
+    app = create_app(enable_mcp=False)
+
+    def override_get_db():
+        db = sf()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[get_session_factory] = lambda: sf
+
+    monkeypatch.setattr(get_settings(), "order_simulator_step_seconds", 1)
+    monkeypatch.setattr(orders_router, "ORDER_STREAM_POLL_SECONDS", 0.15)
+    monkeypatch.setattr(orders_router, "ORDER_STREAM_MAX_SECONDS", 12.0)
+
+    client = TestClient(app)
+    try:
+        h_a = _eval_headers(client, diet="veg", allergens=[])
+        h_b = _eval_headers(client, diet="veg", allergens=[])
+        dish, _ = _find_dish(sf, is_open=True, veg_type="veg")
+
+        client.post("/api/cart/items", json={"dish_id": dish.id}, headers=h_a)
+        conf_a = client.post("/api/orders/preview", headers=h_a).json()["confirmation_id"]
+        order_id = client.post("/api/orders", json={"confirmation_id": conf_a}, headers=h_a).json()[
+            "id"
+        ]
+
+        # 1. Missing token -> 401
+        assert client.get(f"/api/orders/{order_id}/events").status_code == 401
+
+        # 2. Missing order and cross-user access -> 404 (no enumeration)
+        assert client.get("/api/orders/nonexistent-id/events", headers=h_a).status_code == 404
+        assert client.get(f"/api/orders/{order_id}/events", headers=h_b).status_code == 404
+
+        # 3. Cancelled order emits one order event + end immediately
+        client.post("/api/cart/items", json={"dish_id": dish.id}, headers=h_a)
+        conf_c = client.post("/api/orders/preview", headers=h_a).json()["confirmation_id"]
+        cancelled_id = client.post(
+            "/api/orders", json={"confirmation_id": conf_c}, headers=h_a
+        ).json()["id"]
+        client.post(f"/api/orders/{cancelled_id}/cancel", headers=h_a)
+        with client.stream("GET", f"/api/orders/{cancelled_id}/events", headers=h_a) as resp:
+            assert resp.status_code == 200
+            assert resp.headers["content-type"].startswith("text/event-stream")
+            assert resp.headers["x-accel-buffering"] == "no"
+            cancelled_events = _parse_sse_events("".join(resp.iter_text()))
+        assert [e[0] for e in cancelled_events] == ["order", "end"]
+        assert cancelled_events[0][1]["status"] == "CANCELLED"
+        assert cancelled_events[1][1]["reason"] == "terminal"
+
+        # 4. Live order streams through PLACED -> DELIVERED with full event lists
+        with client.stream("GET", f"/api/orders/{order_id}/events", headers=h_a) as resp:
+            assert resp.status_code == 200
+            streamed = _parse_sse_events("".join(resp.iter_text()))
+        order_msgs = [payload for name, payload in streamed if name == "order"]
+        end_msgs = [payload for name, payload in streamed if name == "end"]
+        assert len(end_msgs) == 1
+        assert end_msgs[0]["reason"] == "terminal"
+        assert end_msgs[0]["status"] == "DELIVERED"
+        assert order_msgs[0]["status"] == "PLACED"
+        assert order_msgs[-1]["status"] == "DELIVERED"
+        # Every emitted status must strictly advance and include itself in events.
+        seen_statuses = [m["status"] for m in order_msgs]
+        lifecycle = ["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"]
+        indices = [lifecycle.index(s) for s in seen_statuses]
+        assert indices == sorted(set(indices))
+        assert [e["status"] for e in order_msgs[-1]["events"]] == lifecycle
+
+        # 5. Revoked token rejected -> 401
+        assert client.post("/api/auth/logout", headers=h_b).status_code == 204
+        assert client.get(f"/api/orders/{order_id}/events", headers=h_b).status_code == 401
+    finally:
+        app.dependency_overrides.clear()
+        engine.dispose()
