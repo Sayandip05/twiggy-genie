@@ -1,9 +1,9 @@
 """Tests for Genie's code-enforced confirmation guard and LangGraph execution loop."""
 
 import pytest
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-from app.agent.graph import run_genie_turn
+from app.agent.graph import run_genie_turn, trim_history_safely
 from app.agent.guard import PendingPreviewState, check_place_order_gate, is_explicit_yes
 from app.modules.auth.models import User
 
@@ -202,3 +202,32 @@ async def test_graph_blocks_same_turn_place_order_and_allows_after_yes() -> None
     assert preview.confirmation_id is None
     assert any(e[0] == "preview" for e in events)
     assert any(e[0] == "order" for e in events)
+
+
+def test_trim_history_safely_never_orphans_tool_messages() -> None:
+    msgs = [
+        HumanMessage(content="turn 1"),
+        AIMessage(content="", tool_calls=[{"id": "c1", "name": "search_restaurants", "args": {}}]),
+        ToolMessage(content='{"ok": true}', tool_call_id="c1", name="search_restaurants"),
+        AIMessage(content="Found spots."),
+        HumanMessage(content="turn 2"),
+        AIMessage(content="", tool_calls=[{"id": "c2", "name": "get_menu", "args": {}}]),
+        ToolMessage(content='{"ok": true}', tool_call_id="c2", name="get_menu"),
+        AIMessage(content="Here is the menu."),
+    ]
+    # Naive msgs[-6:] would start at ToolMessage(c1), breaking Groq Harmony rendering.
+    trimmed = trim_history_safely(msgs, max_messages=6)
+    assert isinstance(trimmed[0], HumanMessage)
+    assert trimmed[0].content == "turn 2"
+    assert not any(isinstance(m, ToolMessage) and m.tool_call_id == "c1" for m in trimmed)
+    assert any(isinstance(m, ToolMessage) and m.tool_call_id == "c2" for m in trimmed)
+
+    # Also drop a stray orphan ToolMessage or nameless ToolMessage.
+    stray = [
+        ToolMessage(content='{"ok": true}', tool_call_id="missing", name="view_cart"),
+        HumanMessage(content="hi"),
+        AIMessage(content="", tool_calls=[{"id": "c3", "name": "view_cart", "args": {}}]),
+        ToolMessage(content='{"ok": true}', tool_call_id="c3", name=""),
+    ]
+    cleaned = trim_history_safely(stray, max_messages=24)
+    assert [type(m) for m in cleaned] == [HumanMessage, AIMessage]
