@@ -151,7 +151,8 @@ def add_to_cart(
     - action="add" (default): adds quantity (1..20) to the cart and enforces diet,
       allergen, closed-restaurant, and max-quantity (20) rules.
     - action="set": sets the dish's exact quantity (1..20 with safety checks, or 0 to remove).
-    - action="remove": removes the dish from the cart (always allowed).
+    - action="remove": removes the dish from the cart (always allowed;
+      quantity is ignored for action='remove').
     To swap dishes, call action="remove" on the old dish and action="add" on the new dish.
     Every edit bumps cart version and cancels earlier order confirmations.
     """
