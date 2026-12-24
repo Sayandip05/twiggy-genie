@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   AlertTriangle,
   ArrowUpRight,
   CheckCircle2,
+  ChevronDown,
   Flame,
   Loader2,
   Mic,
@@ -13,7 +14,6 @@ import {
   Settings,
   ShieldCheck,
   Square,
-  User as UserIcon,
   UtensilsCrossed,
   Volume2,
   XCircle,
@@ -23,7 +23,6 @@ import { GenieMark } from "./components/GenieMark";
 import { ProfileModal } from "./components/ProfileModal";
 import { api, ApiError, getStoredToken, setStoredToken } from "./lib/api";
 import {
-  DIET_LABELS,
   type CartData,
   type ChatMessage,
   type OrderData,
@@ -66,12 +65,204 @@ const ORDER_STEPS: OrderStatus[] = [
   "DELIVERED",
 ];
 
+const TERMINAL_ORDER_STATUSES = new Set<OrderStatus>(["DELIVERED", "CANCELLED"]);
+
 function makeId(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
 function timeLabel(): string {
   return new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+function stripMarkdownForSpeech(text: string): string {
+  return text
+    .replace(/^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?\s*$/gm, "")
+    .replace(/\|/g, ", ")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/\*([^*]+)\*/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/^\s*\*\s+/gm, "");
+}
+
+function renderFormattedText(text: string): ReactNode[] {
+  const normalized = text.replace(/^(\s*)\*\s+/gm, "$1• ");
+  const parts = normalized.split(/(\*\*[^*\n]+\*\*|\*[^*\n]+\*|`[^`\n]+`)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+      return (
+        <strong key={idx} className="font-semibold text-[#2d2b30]">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (part.startsWith("*") && part.endsWith("*") && part.length > 2) {
+      return (
+        <em key={idx} className="italic">
+          {part.slice(1, -1)}
+        </em>
+      );
+    }
+    if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
+      return (
+        <code key={idx} className="rounded bg-black/5 px-1 font-mono text-[0.9em]">
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    return part;
+  });
+}
+
+const TABLE_SEP_RE = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?\s*$/;
+
+function splitTableRow(line: string): string[] {
+  let trimmed = line.trim();
+  if (trimmed.startsWith("|")) trimmed = trimmed.slice(1);
+  if (trimmed.endsWith("|")) trimmed = trimmed.slice(0, -1);
+  return trimmed.split("|").map((cell) => cell.trim());
+}
+
+function renderMessageContent(text: string): ReactNode {
+  const lines = text.replace(/\r\n/g, "\n").split("\n");
+  const blocks: ReactNode[] = [];
+  let textBuf: string[] = [];
+
+  const flushText = (key: string) => {
+    if (textBuf.length === 0) return;
+    const joined = textBuf.join("\n").replace(/^\n+|\n+$/g, "");
+    textBuf = [];
+    if (joined) {
+      blocks.push(
+        <p key={key} className="whitespace-pre-wrap">
+          {renderFormattedText(joined)}
+        </p>,
+      );
+    }
+  };
+
+  let i = 0;
+  while (i < lines.length) {
+    if (
+      i + 1 < lines.length &&
+      lines[i].includes("|") &&
+      TABLE_SEP_RE.test(lines[i + 1])
+    ) {
+      flushText(`t-${i}`);
+      const headers = splitTableRow(lines[i]);
+      i += 2;
+      const rows: string[][] = [];
+      while (i < lines.length && lines[i].includes("|") && lines[i].trim() !== "") {
+        rows.push(splitTableRow(lines[i]));
+        i += 1;
+      }
+      blocks.push(
+        <div
+          key={`tbl-${i}`}
+          className="overflow-x-auto rounded-xl border border-black/10 bg-white/80"
+        >
+          <table className="w-full border-collapse text-left text-[12.5px] leading-snug">
+            <thead className="bg-black/[0.04] text-[#4a464f]">
+              <tr>
+                {headers.map((h, hIdx) => (
+                  <th
+                    key={hIdx}
+                    className="whitespace-nowrap border-b border-black/10 px-3 py-2 font-semibold"
+                  >
+                    {renderFormattedText(h)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-black/6">
+              {rows.map((row, rIdx) => (
+                <tr key={rIdx} className="hover:bg-black/[0.02]">
+                  {headers.map((_, cIdx) => (
+                    <td key={cIdx} className="px-3 py-2 text-[#353339]">
+                      {renderFormattedText(row[cIdx] ?? "")}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>,
+      );
+      continue;
+    }
+    textBuf.push(lines[i]);
+    i += 1;
+  }
+
+  flushText("t-end");
+  return <div className="space-y-2">{blocks}</div>;
+}
+
+function ToolTraceToggle({ tools }: { tools: ToolTraceItem[] }) {
+  const [open, setOpen] = useState(false);
+  const runningTool = [...tools].reverse().find((t) => t.status === "running");
+  const errorCount = tools.filter((t) => t.status === "error").length;
+
+  return (
+    <div className="mb-2">
+      <button
+        type="button"
+        onClick={() => setOpen((prev) => !prev)}
+        aria-expanded={open}
+        className="inline-flex items-center gap-1.5 rounded-full bg-black/[0.04] px-2.5 py-1 text-[11.5px] font-medium text-[#66616a] transition hover:bg-black/[0.08]"
+      >
+        {runningTool ? (
+          <>
+            <Loader2 className="h-3 w-3 animate-spin" />
+            <span>Working · {runningTool.name}…</span>
+          </>
+        ) : (
+          <>
+            {errorCount > 0 ? (
+              <XCircle className="h-3 w-3 text-amber-600" />
+            ) : (
+              <CheckCircle2 className="h-3 w-3 text-emerald-600" />
+            )}
+            <span>
+              Used {tools.length} {tools.length === 1 ? "tool" : "tools"}
+              {errorCount > 0 ? ` · ${errorCount} blocked` : ""}
+            </span>
+          </>
+        )}
+        <ChevronDown
+          aria-hidden="true"
+          className={`h-3 w-3 transition-transform ${open ? "rotate-180" : ""}`}
+        />
+      </button>
+
+      {open && (
+        <div className="mt-1.5 flex flex-col gap-1 rounded-xl border border-black/8 bg-black/[0.025] p-2">
+          {tools.map((t) => (
+            <div
+              key={t.id}
+              className={`flex items-start gap-1.5 text-[11.5px] leading-snug ${
+                t.status === "running"
+                  ? "text-[#5e5962]"
+                  : t.status === "ok"
+                    ? "text-emerald-700"
+                    : "text-red-700"
+              }`}
+            >
+              <span className="mt-0.5 shrink-0">
+                {t.status === "running" && <Loader2 className="h-3 w-3 animate-spin" />}
+                {t.status === "ok" && <CheckCircle2 className="h-3 w-3" />}
+                {t.status === "error" && <XCircle className="h-3 w-3" />}
+              </span>
+              <span className="min-w-0">
+                <span className="font-semibold">{t.name}</span>
+                {t.summary && <span className="text-[#5e5962]"> · {t.summary}</span>}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
 }
 
 function PreviewCard({
@@ -155,23 +346,34 @@ function PreviewCard({
 
 function OrderStatusCard({
   order,
+  isLive,
   onRefresh,
   onCancel,
 }: {
   order: OrderData;
+  isLive: boolean;
   onRefresh: (orderId: string) => void;
   onCancel: (orderId: string) => void;
 }) {
   const isCancelled = order.status === "CANCELLED";
   const currentIdx = ORDER_STEPS.indexOf(order.status);
   const canCancel = order.status === "PLACED" || order.status === "ACCEPTED";
+  const latestNote = order.events[order.events.length - 1]?.note;
 
   return (
     <div className="mt-3 rounded-2xl border border-black/8 bg-white/85 p-3.5 text-xs text-[#333137]">
       <div className="flex items-center justify-between gap-2">
-        <p className="font-semibold text-[#2d2b30]">
-          Order #{order.id.slice(0, 8)} · ₹{order.total_inr}
-        </p>
+        <div className="flex items-center gap-2">
+          <p className="font-semibold text-[#2d2b30]">
+            Order #{order.id.slice(0, 8)} · ₹{order.total_inr}
+          </p>
+          {isLive && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700">
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
+              Live
+            </span>
+          )}
+        </div>
         <span
           className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
             isCancelled
@@ -198,6 +400,8 @@ function OrderStatusCard({
           ))}
         </div>
       )}
+
+      {latestNote && <p className="mt-2 text-[11.5px] text-[#6d6770]">{latestNote}</p>}
 
       <div className="mt-2.5 flex items-center gap-2">
         <button
@@ -235,11 +439,110 @@ export default function App() {
   const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
   const [micNote, setMicNote] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  const [liveOrderIds, setLiveOrderIds] = useState<string[]>([]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const threadEndRef = useRef<HTMLDivElement | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const orderStreamsRef = useRef<Map<string, AbortController>>(new Map());
+  const lastOrderStatusRef = useRef<Map<string, OrderStatus>>(new Map());
+
+  const stopOrderStream = useCallback((orderId: string) => {
+    const controller = orderStreamsRef.current.get(orderId);
+    if (controller) {
+      controller.abort();
+      orderStreamsRef.current.delete(orderId);
+    }
+    setLiveOrderIds((prev) => (prev.includes(orderId) ? prev.filter((id) => id !== orderId) : prev));
+  }, []);
+
+  const stopAllOrderStreams = useCallback(() => {
+    orderStreamsRef.current.forEach((controller) => controller.abort());
+    orderStreamsRef.current.clear();
+    lastOrderStatusRef.current.clear();
+    setLiveOrderIds([]);
+  }, []);
+
+  const applyOrderUpdate = useCallback((updated: OrderData, announceTransition: boolean) => {
+    const prevStatus = lastOrderStatusRef.current.get(updated.id);
+    lastOrderStatusRef.current.set(updated.id, updated.status);
+
+    setMessages((prev) =>
+      prev.map((m) => (m.order?.id === updated.id ? { ...m, order: updated } : m)),
+    );
+
+    if (announceTransition && prevStatus && prevStatus !== updated.status) {
+      const note = updated.events[updated.events.length - 1]?.note;
+      const statusLabel = updated.status.replace(/_/g, " ");
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: makeId(),
+          role: "assistant",
+          content: note
+            ? `Order #${updated.id.slice(0, 8)} · ${statusLabel}: ${note}`
+            : `Order #${updated.id.slice(0, 8)} is now ${statusLabel}.`,
+          timestamp: timeLabel(),
+        },
+      ]);
+    }
+  }, []);
+
+  const startOrderStream = useCallback(
+    (order: OrderData) => {
+      if (!lastOrderStatusRef.current.has(order.id)) {
+        lastOrderStatusRef.current.set(order.id, order.status);
+      }
+      if (TERMINAL_ORDER_STATUSES.has(order.status)) {
+        stopOrderStream(order.id);
+        return;
+      }
+      if (orderStreamsRef.current.has(order.id)) {
+        return;
+      }
+
+      const controller = new AbortController();
+      orderStreamsRef.current.set(order.id, controller);
+      setLiveOrderIds((prev) => (prev.includes(order.id) ? prev : [...prev, order.id]));
+
+      api
+        .streamOrder(
+          order.id,
+          (event, data) => {
+            if (event === "order") {
+              const updated = data as unknown as OrderData;
+              if (updated && typeof updated.id === "string" && typeof updated.status === "string") {
+                applyOrderUpdate(updated, true);
+                if (TERMINAL_ORDER_STATUSES.has(updated.status)) {
+                  stopOrderStream(updated.id);
+                }
+              }
+            } else if (event === "end" || event === "error") {
+              stopOrderStream(order.id);
+            }
+          },
+          controller.signal,
+        )
+        .catch(() => {
+          // Stream aborted or dropped; manual Refresh button remains available.
+        })
+        .finally(() => {
+          if (orderStreamsRef.current.get(order.id) === controller) {
+            orderStreamsRef.current.delete(order.id);
+            setLiveOrderIds((prev) => prev.filter((id) => id !== order.id));
+          }
+        });
+    },
+    [applyOrderUpdate, stopOrderStream],
+  );
+
+  useEffect(() => {
+    return () => {
+      orderStreamsRef.current.forEach((controller) => controller.abort());
+      orderStreamsRef.current.clear();
+    };
+  }, []);
 
   const refreshCart = useCallback(async () => {
     try {
@@ -286,6 +589,7 @@ export default function App() {
       void refreshCart();
       void refreshFavorites();
     } else {
+      stopAllOrderStreams();
       setCart(null);
       setFavorites(null);
       setSessionId(null);
@@ -296,6 +600,7 @@ export default function App() {
     if (sessionId && user) {
       api.resetChatSession(sessionId).catch(() => {});
     }
+    stopAllOrderStreams();
     setSessionId(null);
     setMessages([]);
   }
@@ -316,9 +621,12 @@ export default function App() {
   async function handleRefreshOrder(orderId: string) {
     try {
       const updated = await api.trackOrder(orderId);
-      setMessages((prev) =>
-        prev.map((m) => (m.order?.id === orderId ? { ...m, order: updated } : m)),
-      );
+      applyOrderUpdate(updated, false);
+      if (TERMINAL_ORDER_STATUSES.has(updated.status)) {
+        stopOrderStream(orderId);
+      } else {
+        startOrderStream(updated);
+      }
     } catch {
       // Ignore transient errors cleanly.
     }
@@ -327,9 +635,8 @@ export default function App() {
   async function handleCancelOrder(orderId: string) {
     try {
       const updated = await api.cancelOrder(orderId, "Cancelled from chat UI");
-      setMessages((prev) =>
-        prev.map((m) => (m.order?.id === orderId ? { ...m, order: updated } : m)),
-      );
+      stopOrderStream(orderId);
+      applyOrderUpdate(updated, false);
     } catch (err) {
       const message = err instanceof ApiError ? err.message : "Could not cancel order.";
       setMessages((prev) => [
@@ -400,7 +707,10 @@ export default function App() {
         } else if (event === "preview" && data.preview) {
           patchAssistant((m) => ({ ...m, preview: data.preview as PreviewData }));
         } else if (event === "order" && data.order) {
-          patchAssistant((m) => ({ ...m, order: data.order as OrderData }));
+          const order = data.order as OrderData;
+          lastOrderStatusRef.current.set(order.id, order.status);
+          patchAssistant((m) => ({ ...m, order }));
+          startOrderStream(order);
         } else if (event === "token" && typeof data.text === "string") {
           patchAssistant((m) => ({ ...m, content: m.content + data.text }));
         } else if (event === "done") {
@@ -523,7 +833,10 @@ export default function App() {
     void submitMessage(draft);
   }
 
-  const displayName = user?.full_name?.trim().split(" ")[0] || "there";
+  const displayName =
+    user?.full_name?.trim() ||
+    user?.email?.split("@")[0] ||
+    "there";
   const cartCount = cart?.item_count ?? 0;
 
   return (
@@ -553,14 +866,14 @@ export default function App() {
           )}
 
           {user && (
-            <button
-              type="button"
-              onClick={() => setProfileOpen(true)}
-              className="hidden items-center gap-1.5 rounded-full bg-white/65 px-3 py-1.5 text-xs font-medium text-[#4d4852] shadow-xs backdrop-blur-md transition hover:bg-white/90 sm:flex"
+            <div
+              className="flex items-center gap-1.5 rounded-full bg-white/65 px-3 py-1.5 text-xs font-medium text-[#4d4852] shadow-xs backdrop-blur-md"
+              aria-label={`Signed in as ${displayName}`}
+              title={user.email}
             >
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-              {DIET_LABELS[user.diet]} · {user.city}
-            </button>
+              <span className="max-w-[200px] truncate">{displayName}</span>
+            </div>
           )}
 
           <button
@@ -578,15 +891,15 @@ export default function App() {
             )}
           </button>
 
-          <button
-            type="button"
-            onClick={() => setProfileOpen(true)}
-            className="flex h-9 w-9 items-center justify-center rounded-full border border-white/80 bg-[#ebe7ed]/80 text-[#6d6770] shadow-xs backdrop-blur-md transition hover:bg-white md:h-10 md:w-10"
-            aria-label={user ? "Open profile" : "Sign in"}
-            title={user ? `${user.email} — Preferences` : "Sign in / Create account"}
-          >
-            <UserIcon className="h-[18px] w-[18px]" strokeWidth={1.75} />
-          </button>
+          {!user && (
+            <button
+              type="button"
+              onClick={() => setProfileOpen(true)}
+              className="rounded-full bg-[#2f2d33] px-4 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:opacity-90"
+            >
+              Sign in
+            </button>
+          )}
         </div>
       </header>
 
@@ -673,37 +986,11 @@ export default function App() {
                       </div>
                       <div className="genie-card min-w-0 rounded-2xl rounded-tl-md px-4 py-3 text-[14px] leading-relaxed text-[#353339] md:text-[15px]">
                         {msg.tools && msg.tools.length > 0 && (
-                          <div className="mb-2 flex flex-wrap gap-1.5">
-                            {msg.tools.map((t) => (
-                              <span
-                                key={t.id}
-                                title={t.summary}
-                                className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                                  t.status === "running"
-                                    ? "bg-black/5 text-[#5e5962]"
-                                    : t.status === "ok"
-                                      ? "bg-emerald-50 text-emerald-700"
-                                      : "bg-red-50 text-red-700"
-                                }`}
-                              >
-                                {t.status === "running" && (
-                                  <Loader2 className="h-3 w-3 animate-spin" />
-                                )}
-                                {t.status === "ok" && <CheckCircle2 className="h-3 w-3" />}
-                                {t.status === "error" && <XCircle className="h-3 w-3" />}
-                                <span>{t.name}</span>
-                                {t.summary && (
-                                  <span className="hidden opacity-75 sm:inline">
-                                    · {t.summary}
-                                  </span>
-                                )}
-                              </span>
-                            ))}
-                          </div>
+                          <ToolTraceToggle tools={msg.tools} />
                         )}
 
                         {msg.content ? (
-                          <p className="whitespace-pre-wrap">{msg.content}</p>
+                          renderMessageContent(msg.content)
                         ) : msg.isStreaming ? (
                           <p className="flex items-center gap-1.5 text-xs text-[#8b858d]">
                             <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -714,7 +1001,9 @@ export default function App() {
                         {msg.content && !msg.isStreaming && (
                           <button
                             type="button"
-                            onClick={() => void toggleSpeakMessage(msg.id, msg.content)}
+                            onClick={() =>
+                              void toggleSpeakMessage(msg.id, stripMarkdownForSpeech(msg.content))
+                            }
                             className="mt-2 inline-flex items-center gap-1 rounded-full bg-black/5 px-2.5 py-1 text-[11px] font-medium text-[#5e5962] transition hover:bg-black/10"
                             aria-label={speakingMsgId === msg.id ? "Stop audio" : "Read aloud"}
                           >
@@ -744,6 +1033,7 @@ export default function App() {
                         {msg.order && (
                           <OrderStatusCard
                             order={msg.order}
+                            isLive={liveOrderIds.includes(msg.order.id)}
                             onRefresh={(id) => void handleRefreshOrder(id)}
                             onCancel={(id) => void handleCancelOrder(id)}
                           />

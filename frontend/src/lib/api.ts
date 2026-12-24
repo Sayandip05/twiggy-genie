@@ -80,6 +80,7 @@ export interface SignupInput {
   email: string;
   password: string;
   full_name?: string;
+  address?: string;
   city: string;
   diet: DietType;
   allergens: string[];
@@ -96,6 +97,49 @@ export interface ProfilePatchInput {
 }
 
 export type StreamEventHandler = (event: string, data: Record<string, unknown>) => void;
+
+async function consumeSseStream(res: Response, onEvent: StreamEventHandler): Promise<void> {
+  if (!res.body) {
+    throw new ApiError("Streaming response body is unavailable.", 500);
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
+
+    let boundary = buffer.indexOf("\n\n");
+    while (boundary !== -1) {
+      const block = buffer.slice(0, boundary).trim();
+      buffer = buffer.slice(boundary + 2);
+      boundary = buffer.indexOf("\n\n");
+
+      if (!block) continue;
+      let eventName = "message";
+      const dataLines: string[] = [];
+      for (const line of block.split("\n")) {
+        if (line.startsWith(":")) continue; // SSE keepalive comment
+        if (line.startsWith("event:")) {
+          eventName = line.slice(6).trim();
+        } else if (line.startsWith("data:")) {
+          dataLines.push(line.slice(5).trim());
+        }
+      }
+      if (dataLines.length > 0) {
+        try {
+          const parsed = JSON.parse(dataLines.join("\n")) as Record<string, unknown>;
+          onEvent(eventName, parsed);
+        } catch {
+          // Skip malformed SSE frame cleanly.
+        }
+      }
+    }
+  }
+}
 
 export const api = {
   signup(input: SignupInput): Promise<AuthResponse> {
@@ -246,44 +290,39 @@ export const api = {
       throw new ApiError(msg, res.status, errData?.error);
     }
 
-    if (!res.body) {
-      throw new ApiError("Streaming response body is unavailable.", 500);
+    await consumeSseStream(res, onEvent);
+  },
+
+  async streamOrder(
+    orderId: string,
+    onEvent: StreamEventHandler,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const token = getStoredToken();
+    const headers: Record<string, string> = {
+      Accept: "text/event-stream",
+    };
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
     }
 
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
+    const res = await fetch(
+      `${API_BASE}/api/orders/${encodeURIComponent(orderId)}/events`,
+      {
+        method: "GET",
+        headers,
+        signal,
+      },
+    );
 
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-
-      let boundary = buffer.indexOf("\n\n");
-      while (boundary !== -1) {
-        const block = buffer.slice(0, boundary).trim();
-        buffer = buffer.slice(boundary + 2);
-        boundary = buffer.indexOf("\n\n");
-
-        if (!block) continue;
-        let eventName = "message";
-        const dataLines: string[] = [];
-        for (const line of block.split("\n")) {
-          if (line.startsWith("event:")) {
-            eventName = line.slice(6).trim();
-          } else if (line.startsWith("data:")) {
-            dataLines.push(line.slice(5).trim());
-          }
-        }
-        if (dataLines.length > 0) {
-          try {
-            const parsed = JSON.parse(dataLines.join("\n")) as Record<string, unknown>;
-            onEvent(eventName, parsed);
-          } catch {
-            // Skip malformed SSE frame cleanly.
-          }
-        }
-      }
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      const msg =
+        (typeof errData?.message === "string" && errData.message) ||
+        `Order stream failed (${res.status}).`;
+      throw new ApiError(msg, res.status, errData?.error);
     }
+
+    await consumeSseStream(res, onEvent);
   },
 };

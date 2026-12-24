@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { LogOut, ShieldCheck, X } from "lucide-react";
+import { ChevronDown, Eye, EyeOff, LogOut, ShieldCheck, X } from "lucide-react";
 import { api, ApiError, setStoredToken } from "../lib/api";
 import {
   ALLERGENS,
@@ -26,12 +26,13 @@ export function ProfileModal({ open, onClose, user, onAuthChange }: ProfileModal
   const [mode, setMode] = useState<"login" | "signup">("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [fullName, setFullName] = useState("");
   const [address, setAddress] = useState("");
   const [city, setCity] = useState<string>("Bengaluru");
   const [diet, setDiet] = useState<DietType>("veg");
   const [allergens, setAllergens] = useState<string[]>([]);
-  const [budget, setBudget] = useState<number>(500);
+  const [budget, setBudget] = useState<string>("500");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -40,13 +41,14 @@ export function ProfileModal({ open, onClose, user, onAuthChange }: ProfileModal
     if (!open) return;
     setError(null);
     setNotice(null);
+    setShowPassword(false);
     if (user) {
       setFullName(user.full_name ?? "");
       setAddress(user.address ?? "");
       setCity(user.city);
       setDiet(user.diet);
       setAllergens(user.allergens);
-      setBudget(user.default_budget);
+      setBudget(String(user.default_budget));
     }
   }, [open, user]);
 
@@ -58,10 +60,29 @@ export function ProfileModal({ open, onClose, user, onAuthChange }: ProfileModal
     );
   }
 
+  function parseBudget(): number | null {
+    const trimmed = budget.trim();
+    if (!trimmed) return null;
+    const num = Number(trimmed);
+    if (!Number.isInteger(num) || num < 50 || num > 100000) return null;
+    return num;
+  }
+
   async function handleAuthSubmit(e: FormEvent) {
     e.preventDefault();
-    setBusy(true);
     setError(null);
+
+    let parsedBudget = 500;
+    if (mode === "signup") {
+      const checked = parseBudget();
+      if (checked === null) {
+        setError("Enter a default budget between ₹50 and ₹1,00,000.");
+        return;
+      }
+      parsedBudget = checked;
+    }
+
+    setBusy(true);
     try {
       const res =
         mode === "login"
@@ -70,15 +91,18 @@ export function ProfileModal({ open, onClose, user, onAuthChange }: ProfileModal
               email,
               password,
               full_name: fullName.trim() || undefined,
+              address: address.trim() || undefined,
               city,
               diet,
               allergens,
-              default_budget: budget,
+              default_budget: parsedBudget,
             });
       setStoredToken(res.token);
       onAuthChange(res.user);
       setPassword("");
-      setNotice(mode === "login" ? "Signed in." : "Account created.");
+      setShowPassword(false);
+      setNotice(null);
+      onClose();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Couldn't connect right now. Please try again.");
     } finally {
@@ -88,9 +112,16 @@ export function ProfileModal({ open, onClose, user, onAuthChange }: ProfileModal
 
   async function handleProfileSave(e: FormEvent) {
     e.preventDefault();
-    setBusy(true);
     setError(null);
     setNotice(null);
+
+    const parsedBudget = parseBudget();
+    if (parsedBudget === null) {
+      setError("Enter a default budget between ₹50 and ₹1,00,000.");
+      return;
+    }
+
+    setBusy(true);
     try {
       const updated = await api.updateProfile({
         full_name: fullName.trim() || null,
@@ -98,7 +129,7 @@ export function ProfileModal({ open, onClose, user, onAuthChange }: ProfileModal
         city,
         diet,
         allergens,
-        default_budget: budget,
+        default_budget: parsedBudget,
       });
       onAuthChange(updated);
       setNotice("Preferences saved.");
@@ -223,52 +254,134 @@ export function ProfileModal({ open, onClose, user, onAuthChange }: ProfileModal
                 <label className="mb-1 block text-xs font-medium text-[#66616a]">
                   Password
                 </label>
-                <input
-                  type="password"
-                  required
-                  minLength={mode === "signup" ? 8 : 1}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder={mode === "signup" ? "At least 8 characters" : "Your password"}
-                  className="w-full rounded-xl border border-black/10 bg-white/90 px-3 py-2 text-sm outline-none focus:border-[#dc8970]"
-                />
+                <div className="relative">
+                  <input
+                    type={showPassword ? "text" : "password"}
+                    required
+                    minLength={mode === "signup" ? 8 : 1}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder={mode === "signup" ? "At least 8 characters" : "Your password"}
+                    className="w-full rounded-xl border border-black/10 bg-white/90 py-2 pr-10 pl-3 text-sm outline-none focus:border-[#dc8970]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                    aria-pressed={showPassword}
+                    className="absolute inset-y-0 right-0 flex w-10 items-center justify-center rounded-r-xl text-[#8b858d] transition hover:text-[#333137]"
+                  >
+                    {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
               </div>
 
               {mode === "signup" && (
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1 block text-xs font-medium text-[#66616a]">
+                        City
+                      </label>
+                      <div className="relative">
+                        <select
+                          value={city}
+                          onChange={(e) => setCity(e.target.value)}
+                          className="w-full appearance-none rounded-xl border border-black/10 bg-white/90 py-2 pr-9 pl-3 text-sm outline-none focus:border-[#dc8970]"
+                        >
+                          {CITIES.map((c) => (
+                            <option key={c} value={c}>
+                              {c}
+                            </option>
+                          ))}
+                        </select>
+                        <ChevronDown
+                          aria-hidden="true"
+                          className="pointer-events-none absolute top-1/2 right-3 h-4 w-4 -translate-y-1/2 text-[#66616a]"
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs font-medium text-[#66616a]">
+                        Diet
+                      </label>
+                      <div className="relative">
+                        <select
+                          value={diet}
+                          onChange={(e) => setDiet(e.target.value as DietType)}
+                          className="w-full appearance-none rounded-xl border border-black/10 bg-white/90 py-2 pr-9 pl-3 text-sm outline-none focus:border-[#dc8970]"
+                        >
+                          {DIETS.map((d) => (
+                            <option key={d} value={d}>
+                              {DIET_LABELS[d]}
+                            </option>
+                          ))}
+                        </select>
+                        <ChevronDown
+                          aria-hidden="true"
+                          className="pointer-events-none absolute top-1/2 right-3 h-4 w-4 -translate-y-1/2 text-[#66616a]"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
                   <div>
                     <label className="mb-1 block text-xs font-medium text-[#66616a]">
-                      City
+                      Delivery address
                     </label>
-                    <select
-                      value={city}
-                      onChange={(e) => setCity(e.target.value)}
+                    <input
+                      type="text"
+                      maxLength={500}
+                      value={address}
+                      onChange={(e) => setAddress(e.target.value)}
+                      placeholder="Flat, street, landmark"
                       className="w-full rounded-xl border border-black/10 bg-white/90 px-3 py-2 text-sm outline-none focus:border-[#dc8970]"
-                    >
-                      {CITIES.map((c) => (
-                        <option key={c} value={c}>
-                          {c}
-                        </option>
-                      ))}
-                    </select>
+                    />
                   </div>
+
                   <div>
                     <label className="mb-1 block text-xs font-medium text-[#66616a]">
-                      Diet
+                      Default budget (₹)
                     </label>
-                    <select
-                      value={diet}
-                      onChange={(e) => setDiet(e.target.value as DietType)}
+                    <input
+                      type="number"
+                      required
+                      min={50}
+                      max={100000}
+                      step={1}
+                      inputMode="numeric"
+                      value={budget}
+                      onChange={(e) => setBudget(e.target.value)}
+                      placeholder="50 - 100000"
                       className="w-full rounded-xl border border-black/10 bg-white/90 px-3 py-2 text-sm outline-none focus:border-[#dc8970]"
-                    >
-                      {DIETS.map((d) => (
-                        <option key={d} value={d}>
-                          {DIET_LABELS[d]}
-                        </option>
-                      ))}
-                    </select>
+                    />
                   </div>
-                </div>
+
+                  <div>
+                    <label className="mb-1.5 block text-xs font-medium text-[#66616a]">
+                      Allergies to avoid
+                    </label>
+                    <div className="flex flex-wrap gap-1.5">
+                      {ALLERGENS.map((item) => {
+                        const active = allergens.includes(item);
+                        return (
+                          <button
+                            key={item}
+                            type="button"
+                            onClick={() => toggleAllergen(item)}
+                            className={`rounded-full px-3 py-1 text-xs font-medium transition ${
+                              active
+                                ? "bg-[#3a383e] text-white"
+                                : "bg-black/5 text-[#66616a] hover:bg-black/10"
+                            }`}
+                          >
+                            {formatAllergen(item)}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </>
               )}
 
               {error && (
@@ -308,10 +421,14 @@ export function ProfileModal({ open, onClose, user, onAuthChange }: ProfileModal
                 </label>
                 <input
                   type="number"
+                  required
                   min={50}
                   max={100000}
+                  step={1}
+                  inputMode="numeric"
                   value={budget}
-                  onChange={(e) => setBudget(Number(e.target.value) || 500)}
+                  onChange={(e) => setBudget(e.target.value)}
+                  placeholder="50 - 100000"
                   className="w-full rounded-xl border border-black/10 bg-white/90 px-3 py-2 text-sm outline-none focus:border-[#dc8970]"
                 />
               </div>
@@ -322,33 +439,45 @@ export function ProfileModal({ open, onClose, user, onAuthChange }: ProfileModal
                 <label className="mb-1 block text-xs font-medium text-[#66616a]">
                   City
                 </label>
-                <select
-                  value={city}
-                  onChange={(e) => setCity(e.target.value)}
-                  className="w-full rounded-xl border border-black/10 bg-white/90 px-3 py-2 text-sm outline-none focus:border-[#dc8970]"
-                >
-                  {CITIES.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
+                <div className="relative">
+                  <select
+                    value={city}
+                    onChange={(e) => setCity(e.target.value)}
+                    className="w-full appearance-none rounded-xl border border-black/10 bg-white/90 py-2 pr-9 pl-3 text-sm outline-none focus:border-[#dc8970]"
+                  >
+                    {CITIES.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown
+                    aria-hidden="true"
+                    className="pointer-events-none absolute top-1/2 right-3 h-4 w-4 -translate-y-1/2 text-[#66616a]"
+                  />
+                </div>
               </div>
               <div>
                 <label className="mb-1 block text-xs font-medium text-[#66616a]">
                   Diet preference
                 </label>
-                <select
-                  value={diet}
-                  onChange={(e) => setDiet(e.target.value as DietType)}
-                  className="w-full rounded-xl border border-black/10 bg-white/90 px-3 py-2 text-sm outline-none focus:border-[#dc8970]"
-                >
-                  {DIETS.map((d) => (
-                    <option key={d} value={d}>
-                      {DIET_LABELS[d]}
-                    </option>
-                  ))}
-                </select>
+                <div className="relative">
+                  <select
+                    value={diet}
+                    onChange={(e) => setDiet(e.target.value as DietType)}
+                    className="w-full appearance-none rounded-xl border border-black/10 bg-white/90 py-2 pr-9 pl-3 text-sm outline-none focus:border-[#dc8970]"
+                  >
+                    {DIETS.map((d) => (
+                      <option key={d} value={d}>
+                        {DIET_LABELS[d]}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown
+                    aria-hidden="true"
+                    className="pointer-events-none absolute top-1/2 right-3 h-4 w-4 -translate-y-1/2 text-[#66616a]"
+                  />
+                </div>
               </div>
             </div>
 
