@@ -418,3 +418,51 @@ def test_budget_warning_is_non_blocking_on_order_placement(env) -> None:
     )
     assert placed.status_code == 201
     assert placed.json()["status"] == "PLACED"
+
+
+def test_hinglish_allergen_aliases_blocked_at_add_preview_and_place(env) -> None:
+    client, sf = env
+    peanut_dish, _ = _find_dish(sf, is_open=True, veg_type="veg", allergen="peanut")
+
+    # 1. Blocked at add_to_cart when profile uses Hinglish alias "moongfali"
+    blocked_headers = _eval_headers(client, diet="veg", allergens=["moongfali"])
+    r_add = client.post(
+        "/api/cart/items",
+        json={"dish_id": peanut_dish.id},
+        headers=blocked_headers,
+    )
+    assert r_add.status_code == 422
+    assert r_add.json()["error"] == "allergen_violation"
+
+    # 2. Blocked at preview_order after updating profile to Hinglish alias "mungphali"
+    headers = _eval_headers(client, diet="veg", allergens=["sesame"])
+    r_ok_add = client.post("/api/cart/items", json={"dish_id": peanut_dish.id}, headers=headers)
+    assert r_ok_add.status_code == 200
+    assert (
+        client.patch("/api/profile", json={"allergens": ["mungphali"]}, headers=headers).status_code
+        == 200
+    )
+    r_prev_blocked = client.post("/api/orders/preview", headers=headers)
+    assert r_prev_blocked.status_code == 422
+    assert r_prev_blocked.json()["error"] == "allergen_violation"
+
+    # 3. Blocked at place_order after updating profile to Hinglish alias "mungfali"
+    assert (
+        client.patch("/api/profile", json={"allergens": ["sesame"]}, headers=headers).status_code
+        == 200
+    )
+    prev_ok = client.post("/api/orders/preview", headers=headers)
+    assert prev_ok.status_code == 200
+    conf_id = prev_ok.json()["confirmation_id"]
+
+    assert (
+        client.patch("/api/profile", json={"allergens": ["mungfali"]}, headers=headers).status_code
+        == 200
+    )
+    r_place_blocked = client.post(
+        "/api/orders",
+        json={"confirmation_id": conf_id},
+        headers=headers,
+    )
+    assert r_place_blocked.status_code == 422
+    assert r_place_blocked.json()["error"] == "allergen_violation"

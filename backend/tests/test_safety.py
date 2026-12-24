@@ -50,6 +50,32 @@ def test_allergen_normalization_and_aliases() -> None:
         "peanut",
         "tree_nut",
     ]
+    assert normalize_allergens(
+        [
+            "moongfali",
+            "mungfali",
+            "mungphali",
+            "kaju",
+            "badam",
+            "pista",
+            "akhrot",
+            "doodh",
+            "dahi",
+            "anda",
+            "maida",
+            "gehu",
+            "jheenga",
+            "sesame",
+        ]
+    ) == [
+        "dairy",
+        "egg",
+        "gluten",
+        "peanut",
+        "sesame",
+        "shellfish",
+        "tree_nut",
+    ]
     assert normalize_allergens(None) is None
     assert normalize_allergens([""]) is None
 
@@ -58,6 +84,17 @@ def test_check_allergens_blocks_conflicts_and_unclear_data() -> None:
     # Exact match and alias match
     assert check_allergens(["peanuts"], ["peanut"]).allowed is False
     assert check_allergens(["cashew"], ["tree_nut"]).allowed is False
+    # Hinglish aliases match canonical tags in both directions
+    assert check_allergens(["moongfali"], ["peanut"]).allowed is False
+    assert check_allergens(["peanut"], ["mungphali"]).allowed is False
+    assert check_allergens(["kaju"], ["tree_nut"]).allowed is False
+    assert check_allergens(["dahi"], ["dairy"]).allowed is False
+    assert check_allergens(["anda"], ["egg"]).allowed is False
+    assert check_allergens(["maida"], ["gluten"]).allowed is False
+    assert check_allergens(["jheenga"], ["shellfish"]).allowed is False
+    # Unknown allergen remains accepted and still matches itself
+    assert check_allergens(["sesame"], ["sesame"]).allowed is False
+    assert check_allergens(["sesame"], ["dairy"]).allowed is True
     # Egg veg_type implies egg allergen even if list omits it
     assert check_allergens(["egg"], [], dish_veg_type="egg").allowed is False
     # Missing/unclear data fails closed
