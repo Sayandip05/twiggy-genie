@@ -397,6 +397,8 @@ def track_order(db: Session, user: User, *, order_id: str) -> OrderOut:
 
     if _advance_order_status_if_due(db, order):
         db.commit()
+        # Production sessions use expire_on_commit=False; expire events so reload sees new rows.
+        db.expire(order, ["events"])
         order = repository.get_order_for_user(db, order_id=order_id, user_id=user.id)
         assert order is not None
 

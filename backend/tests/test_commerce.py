@@ -466,3 +466,44 @@ def test_hinglish_allergen_aliases_blocked_at_add_preview_and_place(env) -> None
     )
     assert r_place_blocked.status_code == 422
     assert r_place_blocked.json()["error"] == "allergen_violation"
+
+
+def test_track_order_includes_new_event_with_expire_on_commit_false(env, monkeypatch) -> None:
+    from app.modules.orders import service as orders_service
+
+    client, sf = env
+    monkeypatch.setattr(get_settings(), "order_simulator_step_seconds", 10)
+    headers = _eval_headers(client, diet="veg", allergens=[])
+    dish, _ = _find_dish(sf, is_open=True, veg_type="veg")
+
+    client.post("/api/cart/items", json={"dish_id": dish.id}, headers=headers)
+    conf_id = client.post("/api/orders/preview", headers=headers).json()["confirmation_id"]
+    order_res = client.post("/api/orders", json={"confirmation_id": conf_id}, headers=headers)
+    order_id = order_res.json()["id"]
+
+    with sf() as db:
+        o = db.get(Order, order_id)
+        assert o is not None
+        o.created_at = datetime.now(UTC) - timedelta(seconds=60)
+        db.commit()
+
+    # Match production session config where expire_on_commit=False.
+    prod_sf = sessionmaker(
+        bind=sf.kw["bind"],
+        autoflush=False,
+        autocommit=False,
+        expire_on_commit=False,
+    )
+    with prod_sf() as db:
+        user = db.scalar(select(User).order_by(User.created_at.desc()))
+        assert user is not None
+        tracked = orders_service.track_order(db, user, order_id=order_id)
+
+    assert tracked.status == "DELIVERED"
+    assert [e.status for e in tracked.events] == [
+        "PLACED",
+        "ACCEPTED",
+        "PREPARING",
+        "OUT_FOR_DELIVERY",
+        "DELIVERED",
+    ]
