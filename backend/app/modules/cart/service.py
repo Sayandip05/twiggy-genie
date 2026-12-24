@@ -208,7 +208,7 @@ def update_item_quantity(
     cart = get_or_create_cart(db, user.id)
     item = repository.get_cart_item(db, cart.id, dish_id)
     if item is None:
-        raise NotFoundError(f"Dish '{dish_id}' is not in your cart.")
+        raise NotFoundError("Dish is not in your cart. Use action='add'.")
 
     if quantity == 0:
         repository.delete_cart_item(db, item)

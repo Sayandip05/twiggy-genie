@@ -6,7 +6,7 @@ untrusted restaurant descriptions from tool responses.
 """
 
 from collections.abc import Callable
-from typing import Any
+from typing import Any, Literal
 
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
@@ -143,9 +143,29 @@ def get_menu(
 @mcp_server.tool(name="add_to_cart")
 def add_to_cart(
     dish_id: str,
-    quantity: int = Field(default=1, ge=1, le=20),
+    quantity: int = Field(default=1, ge=0, le=20),
+    action: Literal["add", "set", "remove"] = "add",
 ) -> CartOut:
-    """Add a dish to the current user's cart (enforces diet, allergen, and open rules)."""
+    """Edit the current user's cart: add, set quantity, or remove a dish.
+
+    - action="add" (default): adds quantity (1..20) to the cart and enforces diet,
+      allergen, closed-restaurant, and max-quantity (20) rules.
+    - action="set": sets the dish's exact quantity (1..20 with safety checks, or 0 to remove).
+    - action="remove": removes the dish from the cart (always allowed).
+    To swap dishes, call action="remove" on the old dish and action="add" on the new dish.
+    Every edit bumps cart version and cancels earlier order confirmations.
+    """
+    if action == "remove":
+        return _with_user(lambda db, user: cart_service.remove_item(db, user, dish_id=dish_id))
+    if action == "set":
+        return _with_user(
+            lambda db, user: cart_service.update_item_quantity(
+                db,
+                user,
+                dish_id=dish_id,
+                quantity=quantity,
+            )
+        )
     return _with_user(
         lambda db, user: cart_service.add_to_cart(
             db,

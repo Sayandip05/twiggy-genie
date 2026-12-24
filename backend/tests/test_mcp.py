@@ -289,3 +289,169 @@ async def test_mcp_full_contract_and_security_flow(live_mcp_server) -> None:
         await session_b.initialize()
         steal_track = await session_b.call_tool("track_order", {"order_id": order_id})
         assert steal_track.is_error
+
+
+async def test_mcp_cart_edit_actions_swap_and_isolation(live_mcp_server) -> None:
+    base_url, sf = live_mcp_server
+    token_a = _get_eval_token(base_url, diet="veg", allergens=["peanut"], city="Bengaluru")
+    token_b = _get_eval_token(base_url, diet="veg", allergens=[], city="Bengaluru")
+
+    with sf() as db:
+        open_rests = db.scalars(
+            select(Restaurant)
+            .where(Restaurant.city == "Bengaluru", Restaurant.is_open.is_(True))
+            .order_by(Restaurant.id)
+        ).all()
+        assert len(open_rests) >= 2
+        rest1, rest2 = open_rests[0], open_rests[1]
+
+        rest1_safe = [
+            d
+            for d in db.scalars(
+                select(Dish)
+                .where(Dish.restaurant_id == rest1.id, Dish.veg_type == "veg")
+                .order_by(Dish.id)
+            ).all()
+            if "peanut" not in d.allergens
+        ]
+        rest2_safe = [
+            d
+            for d in db.scalars(
+                select(Dish)
+                .where(Dish.restaurant_id == rest2.id, Dish.veg_type == "veg")
+                .order_by(Dish.id)
+            ).all()
+            if "peanut" not in d.allergens
+        ]
+        peanut_dish = next(
+            d
+            for d in db.scalars(
+                select(Dish)
+                .join(Restaurant, Dish.restaurant_id == Restaurant.id)
+                .where(Restaurant.is_open.is_(True), Dish.veg_type == "veg")
+            ).all()
+            if "peanut" in d.allergens
+        )
+        assert len(rest1_safe) >= 2
+        assert len(rest2_safe) >= 1
+        d1, d2 = rest1_safe[0], rest1_safe[1]
+        other_rest_dish = rest2_safe[0]
+
+    headers_a = {"Authorization": f"Bearer {token_a}"}
+    headers_b = {"Authorization": f"Bearer {token_b}"}
+
+    async with (
+        create_mcp_http_client(headers=headers_a) as http_a,
+        streamable_http_client(f"{base_url}/mcp", http_client=http_a) as (read_a, write_a),
+        ClientSession(read_a, write_a) as session_a,
+    ):
+        await session_a.initialize()
+
+        # Tool count remains exactly 8.
+        tools_res = await session_a.list_tools()
+        assert {t.name for t in tools_res.tools} == EXPECTED_TOOLS
+
+        # Blocked dish cannot be added via "set" (returns NotFoundError guidance).
+        blocked_set = await session_a.call_tool(
+            "add_to_cart", {"dish_id": peanut_dish.id, "action": "set", "quantity": 1}
+        )
+        assert blocked_set.is_error
+        assert "action='add'" in json.dumps(blocked_set.model_dump())
+
+        # action="add" with quantity=0 is still rejected.
+        bad_add_zero = await session_a.call_tool(
+            "add_to_cart", {"dish_id": d1.id, "action": "add", "quantity": 0}
+        )
+        assert bad_add_zero.is_error
+
+        # Add d1 -> set quantity to 3 -> verify.
+        assert not (
+            await session_a.call_tool("add_to_cart", {"dish_id": d1.id, "quantity": 1})
+        ).is_error
+        set_res = _parse_tool_payload(
+            await session_a.call_tool(
+                "add_to_cart", {"dish_id": d1.id, "action": "set", "quantity": 3}
+            )
+        )
+        assert set_res["item_count"] == 3
+        assert set_res["items"][0]["quantity"] == 3
+
+        # Preview, then edit cart -> old confirmation_id must fail.
+        old_conf = _parse_tool_payload(await session_a.call_tool("preview_order", {}))[
+            "confirmation_id"
+        ]
+        set_after = _parse_tool_payload(
+            await session_a.call_tool(
+                "add_to_cart", {"dish_id": d1.id, "action": "set", "quantity": 2}
+            )
+        )
+        assert set_after["item_count"] == 2
+        stale_place = await session_a.call_tool("place_order", {"confirmation_id": old_conf})
+        assert stale_place.is_error
+
+        # Swap within same restaurant: remove d1 + add d2.
+        after_rm = _parse_tool_payload(
+            await session_a.call_tool("add_to_cart", {"dish_id": d1.id, "action": "remove"})
+        )
+        assert after_rm["item_count"] == 0
+        assert after_rm["restaurant_id"] is None
+
+        # Another user cannot modify User A's cart.
+        add_d2 = _parse_tool_payload(
+            await session_a.call_tool("add_to_cart", {"dish_id": d2.id, "quantity": 1})
+        )
+        assert add_d2["item_count"] == 1
+        assert add_d2["restaurant_id"] == rest1.id
+
+        async with (
+            create_mcp_http_client(headers=headers_b) as http_b,
+            streamable_http_client(f"{base_url}/mcp", http_client=http_b) as (read_b, write_b),
+            ClientSession(read_b, write_b) as session_b,
+        ):
+            await session_b.initialize()
+            cross_rm = await session_b.call_tool(
+                "add_to_cart", {"dish_id": d2.id, "action": "remove"}
+            )
+            assert cross_rm.is_error
+
+        # User A's cart is untouched; removing via set=0 clears restaurant_id so
+        # swapping to a DIFFERENT restaurant works.
+        still_there = _parse_tool_payload(await session_a.call_tool("view_cart", {}))
+        assert still_there["item_count"] == 1
+
+        cleared = _parse_tool_payload(
+            await session_a.call_tool(
+                "add_to_cart", {"dish_id": d2.id, "action": "set", "quantity": 0}
+            )
+        )
+        assert cleared["item_count"] == 0
+        assert cleared["restaurant_id"] is None
+
+        swapped_other = _parse_tool_payload(
+            await session_a.call_tool(
+                "add_to_cart", {"dish_id": other_rest_dish.id, "action": "add", "quantity": 1}
+            )
+        )
+        assert swapped_other["restaurant_id"] == rest2.id
+        assert swapped_other["items"][0]["dish_id"] == other_rest_dish.id
+
+        # If a dish already in the cart becomes unsafe (e.g. restaurant closes),
+        # "set" with quantity > 0 is blocked while "remove" is still allowed.
+        with sf() as db:
+            r2 = db.get(Restaurant, rest2.id)
+            assert r2 is not None
+            r2.is_open = False
+            db.commit()
+
+        blocked_set_existing = await session_a.call_tool(
+            "add_to_cart", {"dish_id": other_rest_dish.id, "action": "set", "quantity": 2}
+        )
+        assert blocked_set_existing.is_error
+
+        removed_closed = _parse_tool_payload(
+            await session_a.call_tool(
+                "add_to_cart", {"dish_id": other_rest_dish.id, "action": "remove"}
+            )
+        )
+        assert removed_closed["item_count"] == 0
+        assert removed_closed["restaurant_id"] is None
