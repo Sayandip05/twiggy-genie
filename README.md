@@ -15,7 +15,7 @@ Twiggy Genie consists of three pieces:
 - **MCP:** Official Python SDK 2.x (`mcp>=2,<3`, `MCPServer`, Streamable HTTP at `/mcp`)
 - **Agent:** LangGraph + Groq (`openai/gpt-oss-120b`), optional LangSmith tracing
 - **Web:** React 19, Vite, TypeScript, Tailwind CSS v4, `lucide-react`
-- **Tests:** `pytest` (59 tests) + `ruff`
+- **Tests:** `pytest` (79 tests) + `ruff`
 
 ---
 
@@ -67,9 +67,9 @@ twiggy-genie/
 ### Mandatory
 - [x] **M1** Auth and profile (signup/login/logout, address, diet, allergens, default budget, per-user isolation, rate limits)
 - [x] **M2** Commerce API (filters, distance-based ETA, menus, carts, order simulator, closed-restaurant blocking)
-- [x] **M3** Remote MCP server (`/mcp`, typed schemas, per-user auth, DB-backed single-use confirmation ID)
-- [x] **M4** Genie agent (multi-turn edits, clarifying questions, preview + explicit "yes" before ordering)
-- [x] **M5** Guardrails in code (allergen & diet checks at add/preview/place, >₹2,000 re-confirmation, prompt-injection defense)
+- [x] **M3** Remote MCP server (`/mcp`, typed schemas, per-user auth, DB-backed single-use confirmation ID, cart edit actions `add`/`set`/`remove` on `add_to_cart`, max quantity `20` enforced in service & schema)
+- [x] **M4** Genie agent (multi-turn edits and swaps via `remove` + `add`, clarifying questions, preview + explicit "yes" before ordering including `"ok"` / `"okay"` / `"done"` / `"theek hai"`)
+- [x] **M5** Guardrails in code (allergen & diet checks at add/set/preview/place, >₹2,000 re-confirmation, non-blocking budget warnings on cart & preview, prompt-injection defense)
 - [x] **M6** Evals (25 sample intents end-to-end with honest metrics below)
 
 ### Good to Have & Bonus
@@ -160,6 +160,19 @@ Runs `data/intents.json` end-to-end against a freshly seeded isolated SQLite DB,
 - **2 remaining failures in the 25-intent run:**
   - `id=01`: Hit Groq free-tier `429` rate limit after retries.
   - `id=05` (*"order 10 paneer biryanis for the office"*): Genie asked for a budget before searching/previewing, so it didn't yet surface the `> ₹2,000` second-confirmation warning (`0` orders placed).
+
+---
+
+## AI Usage Log
+
+Built with **Antigravity** as coding assistant; architecture, security rules, manual QA, and final review are human-owned. Full log: [docs/AI_USAGE.md](docs/AI_USAGE.md).
+
+| Date | Area | AI Assistance | Verification |
+| --- | --- | --- | --- |
+| 2026-12-21 | Foundation, safety, auth, commerce | Scaffolded FastAPI monolith, SQLAlchemy/Alembic schema, Argon2id auth, rate limits, 3-gate safety checks, DB confirmations, and bulk-upsert NeonDB seed. | `alembic upgrade/check`, seeded `120` restaurants / `3,000` dishes, `pytest`. |
+| 2026-12-21 | MCP server, Genie agent & evals | Built SDK v2 `/mcp` server (8 tools), LangGraph + Groq agent with code confirmation gate, React/Vite UI, `ARCHITECTURE.md`, and 25-intent eval harness. | Official MCP client tests, `23/25` (`92.0%`) evals, `0` safety violations. |
+| 2026-12-22 | UX & API usability polish | Refined consumer copy, moved cart toggle right, enabled Swagger `HTTPBearer` Authorize lock button. | Manual `/docs` QA, `ruff`, `pytest`, Vite build. |
+| 2026-12-23 | Voice, memory & guardrails | Added G2 order-history favorites, Sarvam AI STT/TTS, Groq `429` fallback, bare `"ok"`/`"okay"`/`"done"`/`"theek hai"` approval, profile `null` validation, service-level qty cap (`20`), non-blocking budget warnings, and MCP `add`/`set`/`remove` cart edits. | `79/79` `pytest`, `ruff` clean, `tsc --noEmit`, Vite build. |
 
 ---
 

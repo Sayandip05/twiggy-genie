@@ -147,4 +147,5 @@ erDiagram
 | **Rate limiter** | Postgres/SQLite table (`eval_rate_limits`) | Zero Redis infrastructure cost for a solo 5-day build while working across restarts. |
 | **Chat sessions** | In-memory per-user TTL store (`(user_id, session_id)`) | Simple and fast on a single always-on Render Starter instance; trades multi-replica scaling for simplicity. |
 | **Eval harness** | Isolated seeded SQLite DB + real `/mcp` + real Groq LLM | Reproducible without polluting NeonDB; verifies actual DB rows rather than trusting LLM text. |
+| **MCP cart editing** | `action` (`add` / `set` / `remove`) on `add_to_cart` instead of new tools | Preserves the exact 8-tool fixed MCP contract while supporting quantity updates, removals, and swaps (`remove` + `add`) through existing cart service logic. |
 | **Deployment** | Render Starter (\$7/mo) + Render Static Site (\$0) + NeonDB (\$0) | Always-on backend prevents cold-start timeouts during automated grading. |
