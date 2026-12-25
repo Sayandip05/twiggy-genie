@@ -35,48 +35,35 @@ MAX_TOOL_ITERATIONS = 8
 
 
 class SearchRestaurantsArgs(BaseModel):
-    city: str | None = Field(default=None, description="City name (defaults to user's city).")
-    cuisine: str | None = Field(default=None, description="Cuisine filter, e.g. South Indian.")
-    query: str | None = Field(default=None, description="Dish name or restaurant keyword.")
-    veg_only: bool = Field(default=False, description="Only vegetarian dishes.")
-    jain_only: bool = Field(default=False, description="Only verified Jain-friendly dishes.")
-    max_price: int | None = Field(default=None, description="Maximum dish price in INR.")
-    min_rating: float | None = Field(default=None, description="Minimum restaurant rating (0-5).")
-    max_eta_minutes: int | None = Field(default=None, description="Maximum delivery ETA in mins.")
-    min_spice: int | None = Field(default=None, description="Minimum spice level (0-5).")
-    max_spice: int | None = Field(default=None, description="Maximum spice level (0-5).")
-    exclude_allergens: list[str] | None = Field(
-        default=None, description="Additional allergens to exclude beyond profile."
-    )
-    open_only: bool = Field(default=True, description="Only currently open restaurants.")
-    limit: int = Field(default=10, description="Max results to return (1-50).")
+    city: str | None = None
+    cuisine: str | None = None
+    query: str | None = None
+    veg_only: bool = False
+    jain_only: bool = False
+    max_price: int | None = None
+    min_rating: float | None = None
+    max_eta_minutes: int | None = None
+    min_spice: int | None = None
+    max_spice: int | None = None
+    exclude_allergens: list[str] | None = None
+    open_only: bool = True
+    limit: int = 10
 
 
 class GetMenuArgs(BaseModel):
-    restaurant_id: str = Field(description="Restaurant ID such as R001.")
-    safe_only: bool = Field(default=True, description="Filter to dishes safe for the user.")
-    veg_only: bool = Field(default=False)
-    jain_only: bool = Field(default=False)
-    max_price: int | None = Field(default=None)
-    min_spice: int | None = Field(default=None)
-    max_spice: int | None = Field(default=None)
+    restaurant_id: str
+    safe_only: bool = True
+    veg_only: bool = False
+    jain_only: bool = False
+    max_price: int | None = None
+    min_spice: int | None = None
+    max_spice: int | None = None
 
 
 class AddToCartArgs(BaseModel):
-    dish_id: str = Field(description="Dish ID such as D0001.")
-    quantity: int = Field(
-        default=1,
-        ge=0,
-        le=20,
-        description="Quantity to add (1..20) or set (0 removes the dish). Ignored for remove.",
-    )
-    action: Literal["add", "set", "remove"] = Field(
-        default="add",
-        description=(
-            "Use 'add' to add more, 'set' to change exact quantity (0 removes), "
-            "or 'remove' to delete the dish. Swap = remove + add."
-        ),
-    )
+    dish_id: str
+    quantity: int = Field(default=1, ge=0, le=20)
+    action: Literal["add", "set", "remove"] = "add"
 
 
 class EmptyArgs(BaseModel):
@@ -84,20 +71,17 @@ class EmptyArgs(BaseModel):
 
 
 class PlaceOrderArgs(BaseModel):
-    confirmation_id: str = Field(description="Exact confirmation_id returned by preview_order.")
-    extra_confirmation: bool = Field(
-        default=False,
-        description="Set true only after second explicit user approval for orders above Rs 2,000.",
-    )
+    confirmation_id: str
+    extra_confirmation: bool = False
 
 
 class TrackOrderArgs(BaseModel):
-    order_id: str = Field(description="Order ID to track.")
+    order_id: str
 
 
 class CancelOrderArgs(BaseModel):
-    order_id: str = Field(description="Order ID to cancel.")
-    reason: str | None = Field(default=None, description="Optional cancellation reason.")
+    order_id: str
+    reason: str | None = None
 
 
 def build_tool_specs() -> list[StructuredTool]:
@@ -110,50 +94,43 @@ def build_tool_specs() -> list[StructuredTool]:
         StructuredTool.from_function(
             func=_noop,
             name="search_restaurants",
-            description="Search open restaurants matching filters and the user's safety profile.",
+            description="Search open restaurants matching filters and user safety profile.",
             args_schema=SearchRestaurantsArgs,
         ),
         StructuredTool.from_function(
             func=_noop,
             name="get_menu",
-            description="Get safe menu items for a restaurant ID (e.g. R001).",
+            description="Get safe menu dishes for a restaurant_id.",
             args_schema=GetMenuArgs,
         ),
         StructuredTool.from_function(
             func=_noop,
             name="add_to_cart",
-            description=(
-                "Edit the user's cart: action='add' (default, 1..20), action='set' (0..20, "
-                "0 removes), or action='remove' (always allowed). Swap = remove + add. "
-                "Server checks safety on add/set > 0."
-            ),
+            description="Edit cart: add (1-20), set (0 removes), or remove. Swap = remove + add.",
             args_schema=AddToCartArgs,
         ),
         StructuredTool.from_function(
             func=_noop,
             name="view_cart",
-            description="View current cart items, server-calculated total, and ETA.",
+            description="View current cart, server total, and ETA.",
             args_schema=EmptyArgs,
         ),
         StructuredTool.from_function(
             func=_noop,
             name="preview_order",
-            description="Create an order preview and single-use confirmation_id before placing.",
+            description="Preview cart and create single-use confirmation_id.",
             args_schema=EmptyArgs,
         ),
         StructuredTool.from_function(
             func=_noop,
             name="place_order",
-            description=(
-                "Place an order using confirmation_id ONLY after the user explicitly replies "
-                "'yes' to the latest preview (twice if total > Rs 2,000)."
-            ),
+            description="Place order only after user says 'yes' (twice if > ₹2,000).",
             args_schema=PlaceOrderArgs,
         ),
         StructuredTool.from_function(
             func=_noop,
             name="track_order",
-            description="Track status and timeline of an existing order.",
+            description="Track order status and events.",
             args_schema=TrackOrderArgs,
         ),
         StructuredTool.from_function(
@@ -237,19 +214,20 @@ def _compact_tool_payload_for_llm(name: str, result: dict[str, Any]) -> dict[str
         return {"ok": True, "data": {"count": data.get("count", 0), "restaurants": compact_rows}}
     if name == "get_menu":
         rest = data.get("restaurant") or {}
-        compact_dishes = [
-            {
+        compact_dishes = []
+        for d in (data.get("dishes") or [])[:8]:
+            row: dict[str, Any] = {
                 "id": d.get("id"),
                 "name": d.get("name"),
-                "veg": d.get("veg_type"),
-                "jain": d.get("jain_friendly"),
-                "spice": d.get("spice_level"),
-                "allergens": d.get("allergens"),
                 "price": d.get("price"),
-                "prep": d.get("prep_minutes"),
+                "spice": d.get("spice_level"),
+                "veg": d.get("veg_type"),
             }
-            for d in (data.get("dishes") or [])[:12]
-        ]
+            if d.get("jain_friendly"):
+                row["jain"] = True
+            if d.get("allergens"):
+                row["allergens"] = d.get("allergens")
+            compact_dishes.append(row)
         return {
             "ok": True,
             "data": {

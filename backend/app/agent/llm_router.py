@@ -262,11 +262,26 @@ def _messages_to_openai(messages: list[BaseMessage]) -> list[dict[str, Any]]:
     return out
 
 
+def _compact_json_schema(obj: Any) -> Any:
+    """Strip verbose Pydantic title and nullable anyOf boilerplate for LLM tool schemas."""
+    if isinstance(obj, dict):
+        if "anyOf" in obj and isinstance(obj["anyOf"], list):
+            non_null = [x for x in obj["anyOf"] if x != {"type": "null"}]
+            if len(non_null) == 1:
+                merged = {k: v for k, v in obj.items() if k not in ("anyOf", "title", "default")}
+                merged.update(_compact_json_schema(non_null[0]))
+                return merged
+        return {k: _compact_json_schema(v) for k, v in obj.items() if k != "title"}
+    if isinstance(obj, list):
+        return [_compact_json_schema(x) for x in obj]
+    return obj
+
+
 def _tools_to_openai(tool_specs: list[StructuredTool]) -> list[dict[str, Any]]:
-    """Convert LangChain StructuredTools to OpenAI function-calling schema."""
+    """Convert LangChain StructuredTools to compact OpenAI function-calling schema."""
     tools: list[dict[str, Any]] = []
     for spec in tool_specs:
-        schema = (
+        raw_schema = (
             spec.args_schema.model_json_schema()
             if spec.args_schema is not None
             else {"type": "object", "properties": {}}
@@ -277,7 +292,7 @@ def _tools_to_openai(tool_specs: list[StructuredTool]) -> list[dict[str, Any]]:
                 "function": {
                     "name": spec.name,
                     "description": spec.description,
-                    "parameters": schema,
+                    "parameters": _compact_json_schema(raw_schema),
                 },
             }
         )
@@ -413,7 +428,7 @@ async def _default_invoke_groq(
         temperature=0.1,
         max_retries=0,
         timeout=GROQ_REQUEST_TIMEOUT_SECONDS,
-    ).bind_tools(tool_specs)
+    ).bind_tools(_tools_to_openai(tool_specs))
     resp = await llm.ainvoke(messages)
     return _validate_ai_message(resp)
 
