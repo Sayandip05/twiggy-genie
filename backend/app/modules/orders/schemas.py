@@ -105,3 +105,53 @@ class UserFavoritesOut(BaseModel):
     top_restaurant_id: str | None = None
     top_restaurant_name: str | None = None
     dishes: list[FavoriteDishOut] = Field(default_factory=list)
+
+
+class RecommendedDishOut(BaseModel):
+    dish_id: str
+    dish_name: str
+    restaurant_id: str
+    restaurant_name: str
+    cuisine: str
+    veg_type: Literal["veg", "egg", "nonveg"]
+    jain_friendly: bool
+    spice_level: int
+    price_inr: int
+    prep_minutes: int
+    eta_minutes: int
+    rating: float
+    reason: str
+
+
+class LastOrderItemOut(BaseModel):
+    dish_id: str
+    dish_name: str
+    quantity: int
+    unit_price_inr: int
+
+
+class LastOrderSummaryOut(BaseModel):
+    order_id: str
+    restaurant_id: str
+    restaurant_name: str
+    total_inr: int
+    status: OrderStatus
+    items: list[LastOrderItemOut]
+    can_reorder: bool
+    reorder_blocked_reason: str | None = None
+
+
+class QuickChipOut(BaseModel):
+    label: str
+    prompt: str
+
+
+class RecommendationsResponse(BaseModel):
+    customer_type: Literal["new", "returning"]
+    order_count: int
+    meal_slot: Literal["breakfast", "lunch", "snack", "dinner", "late_night"]
+    meal_label: str
+    items: list[RecommendedDishOut] = Field(default_factory=list)
+    favorites: list[FavoriteDishOut] = Field(default_factory=list)
+    last_order: LastOrderSummaryOut | None = None
+    quick_chips: list[QuickChipOut] = Field(default_factory=list)

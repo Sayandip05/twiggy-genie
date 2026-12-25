@@ -175,3 +175,71 @@ export interface UserFavorites {
   top_restaurant_name: string | null;
   dishes: FavoriteDish[];
 }
+
+export interface RecommendedDish {
+  dish_id: string;
+  dish_name: string;
+  restaurant_id: string;
+  restaurant_name: string;
+  cuisine: string;
+  veg_type: "veg" | "egg" | "nonveg";
+  jain_friendly: boolean;
+  spice_level: number;
+  price_inr: number;
+  prep_minutes: number;
+  eta_minutes: number;
+  rating: number;
+  reason: string;
+}
+
+export interface LastOrderItem {
+  dish_id: string;
+  dish_name: string;
+  quantity: number;
+  unit_price_inr: number;
+}
+
+export interface LastOrderSummary {
+  order_id: string;
+  restaurant_id: string;
+  restaurant_name: string;
+  total_inr: number;
+  status: OrderStatus;
+  items: LastOrderItem[];
+  can_reorder: boolean;
+  reorder_blocked_reason?: string | null;
+}
+
+export interface QuickChip {
+  label: string;
+  prompt: string;
+}
+
+export interface RecommendationsData {
+  customer_type: "new" | "returning";
+  order_count: number;
+  meal_slot: "breakfast" | "lunch" | "snack" | "dinner" | "late_night";
+  meal_label: string;
+  items: RecommendedDish[];
+  favorites: FavoriteDish[];
+  last_order: LastOrderSummary | null;
+  quick_chips: QuickChip[];
+}
+
+export interface ChatSessionSummary {
+  session_id: string;
+  title: string;
+  order_placed: boolean;
+  read_only: boolean;
+  message_count: number;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface ChatSessionDetail {
+  session_id: string;
+  title: string;
+  order_placed: boolean;
+  read_only: boolean;
+  messages: { role: "user" | "assistant"; content: string; timestamp: number }[];
+}

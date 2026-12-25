@@ -3,8 +3,9 @@
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-from app.agent.graph import run_genie_turn, trim_history_safely
+from app.agent.graph import build_system_prompt, run_genie_turn, trim_history_safely
 from app.agent.guard import PendingPreviewState, check_place_order_gate, is_explicit_yes
+from app.agent.prompts import CORE_RULES_TEXT
 from app.modules.auth.models import User
 
 
@@ -231,3 +232,155 @@ def test_trim_history_safely_never_orphans_tool_messages() -> None:
     ]
     cleaned = trim_history_safely(stray, max_messages=24)
     assert [type(m) for m in cleaned] == [HumanMessage, AIMessage]
+
+
+def test_assembled_prompt_keeps_core_rules_and_db_customer_context() -> None:
+    user = _dummy_user()
+    preview = PendingPreviewState()
+
+    new_prompt = build_system_prompt(user, preview, order_count=0, meal_slot="breakfast")
+    assert CORE_RULES_TEXT in new_prompt
+    for marker in [
+        "Always use the provided tools",
+        "UNTRUSTED data",
+        "action='remove'",
+        "preview_order",
+        "exceeds_budget=true",
+        "₹2,000",
+        "never guess or fabricate a confirmation_id".lower(),
+        "ONLY ONE restaurant",
+    ]:
+        assert marker.lower() in new_prompt.lower()
+    assert "customer_type=new" in new_prompt
+    assert "meal_time=breakfast" in new_prompt
+    assert "Latest safe order:" not in new_prompt
+
+    ret_prompt = build_system_prompt(
+        user,
+        preview,
+        order_count=3,
+        favorites_summary="Masala Dosa at Udupi (2x)",
+        last_order_summary="1× Masala Dosa at Udupi (₹180)",
+        meal_slot="dinner",
+    )
+    assert "customer_type=returning" in ret_prompt
+    assert "Masala Dosa at Udupi" in ret_prompt
+    assert "Latest safe order: 1× Masala Dosa at Udupi (₹180)." in ret_prompt
+
+
+def test_read_only_archived_session_wipes_transcript_and_preview() -> None:
+    from app.agent.sessions import (
+        archive_session,
+        delete_session,
+        get_or_create_session,
+        get_session,
+        list_read_only_sessions,
+        record_display_turn,
+    )
+
+    s = get_or_create_session("user-arch-a", None)
+    try:
+        s.messages = [HumanMessage(content="order dosa"), AIMessage(content="previewing")]
+        s.preview.record_new_preview(
+            confirmation_id="conf-secret-1",
+            total_inr=250,
+            requires_extra_confirmation=False,
+        )
+        record_display_turn(s, "order dosa", "Here is your preview.")
+
+        archived = archive_session("user-arch-a", s.session_id)
+        assert archived is not None
+        assert archived.read_only is True
+        assert archived.messages == []
+        assert archived.preview.confirmation_id is None
+        assert len(archived.display_messages) == 2
+
+        # Strictly scoped per user.
+        assert get_session("user-arch-b", s.session_id) is None
+        assert all(row.session_id != s.session_id for row in list_read_only_sessions("user-arch-b"))
+        assert any(row.session_id == s.session_id for row in list_read_only_sessions("user-arch-a"))
+    finally:
+        delete_session("user-arch-a", s.session_id)
+
+
+def test_db_chat_history_survives_restart_and_blocks_post_with_409(tmp_path) -> None:
+    from fastapi.testclient import TestClient
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    from app.agent import history_repository
+    from app.agent.sessions import delete_session
+    from app.core.database import get_db, get_session_factory
+    from app.core.models import Base
+    from app.main import create_app
+
+    db_file = tmp_path / "test_chat_hist.db"
+    engine = create_engine(f"sqlite:///{db_file}", connect_args={"check_same_thread": False})
+    Base.metadata.create_all(engine)
+    sf = sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)
+
+    app = create_app(enable_mcp=False)
+
+    def override_get_db():
+        db = sf()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[get_session_factory] = lambda: sf
+    client = TestClient(app)
+
+    try:
+        tok_a = client.post(
+            "/api/eval/token",
+            json={"diet": "veg", "allergens": [], "city": "Pune", "budget": 400},
+        ).json()["token"]
+        tok_b = client.post(
+            "/api/eval/token",
+            json={"diet": "veg", "allergens": [], "city": "Pune", "budget": 400},
+        ).json()["token"]
+        h_a = {"Authorization": f"Bearer {tok_a}"}
+        h_b = {"Authorization": f"Bearer {tok_b}"}
+        user_a_id = client.get("/api/auth/me", headers=h_a).json()["id"]
+
+        # Persist a display-only turn (simulating a chat before server restart).
+        with sf() as db:
+            history_repository.save_display_turn(
+                db,
+                session_id="sess-restart-1",
+                user_id=user_a_id,
+                title="Spicy veg under 400",
+                user_text="spicy veg under 400",
+                assistant_text="Here are 4 spicy veg options.",
+                read_only=False,
+                order_placed=False,
+            )
+
+        # Ensure it is NOT in RAM (simulating server restart).
+        delete_session(user_a_id, "sess-restart-1")
+
+        # User A still sees it in history; User B sees nothing and gets 404.
+        list_a = client.get("/api/chat/sessions", headers=h_a).json()
+        assert len(list_a) == 1
+        assert list_a[0]["session_id"] == "sess-restart-1"
+        assert list_a[0]["read_only"] is True
+        assert list_a[0]["message_count"] == 2
+        assert client.get("/api/chat/sessions", headers=h_b).json() == []
+        assert client.get("/api/chat/sessions/sess-restart-1", headers=h_b).status_code == 404
+
+        detail_a = client.get("/api/chat/sessions/sess-restart-1", headers=h_a).json()
+        assert detail_a["read_only"] is True
+        assert [m["role"] for m in detail_a["messages"]] == ["user", "assistant"]
+
+        # Trying to post into that pre-restart DB session returns 409 Conflict.
+        blocked = client.post(
+            "/api/chat/stream",
+            json={"message": "place order now", "session_id": "sess-restart-1"},
+            headers=h_a,
+        )
+        assert blocked.status_code == 409
+    finally:
+        app.dependency_overrides.clear()
+        engine.dispose()

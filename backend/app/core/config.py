@@ -51,11 +51,14 @@ class Settings(BaseSettings):
     # MCP server
     mcp_server_url: str = "http://localhost:8000/mcp"
 
-    # LLM (Groq)
+    # LLM (Groq main -> Groq fallback -> Cloudflare Workers AI)
     llm_provider: str = "groq"
     llm_model: str = "openai/gpt-oss-120b"
     llm_fallback_model: str = "openai/gpt-oss-20b"
     groq_api_key: str = ""
+    cloudflare_account_id: str = ""
+    cloudflare_api_token: str = ""
+    cf_model: str = "@cf/zai-org/glm-4.7-flash"
 
     # Voice (Sarvam AI STT/TTS)
     sarvam_api_key: str = ""
@@ -75,6 +78,19 @@ class Settings(BaseSettings):
             for origin in self.cors_origins.split(",")
             if (cleaned := origin.strip().rstrip("/"))
         ]
+
+    @property
+    def cloudflare_configured(self) -> bool:
+        return bool(
+            self.cloudflare_account_id.strip()
+            and self.cloudflare_api_token.strip()
+            and self.cf_model.strip()
+        )
+
+    @property
+    def cloudflare_base_url(self) -> str:
+        account = self.cloudflare_account_id.strip()
+        return f"https://api.cloudflare.com/client/v4/accounts/{account}/ai/v1"
 
     @property
     def normalized_database_url(self) -> str:

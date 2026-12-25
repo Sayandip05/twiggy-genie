@@ -110,3 +110,37 @@ def get_past_ordered_dish_counts(
         .limit(limit)
     )
     return [(row[0], row[1], row[2], int(row[3])) for row in db.execute(stmt).all()]
+
+
+def count_user_orders(db: Session, *, user_id: str) -> int:
+    """Count non-cancelled orders for a user (0 => new customer)."""
+    from sqlalchemy import func
+
+    stmt = select(func.count(Order.id)).where(
+        Order.user_id == user_id,
+        Order.status != "CANCELLED",
+    )
+    return int(db.scalar(stmt) or 0)
+
+
+def get_latest_order_for_user(db: Session, *, user_id: str) -> Order | None:
+    """Return the most recent non-cancelled order with items for a user."""
+    stmt = (
+        select(Order)
+        .options(selectinload(Order.items))
+        .where(Order.user_id == user_id, Order.status != "CANCELLED")
+        .order_by(Order.created_at.desc(), Order.id.desc())
+        .limit(1)
+    )
+    return db.scalar(stmt)
+
+
+def get_all_ordered_dish_ids(db: Session, *, user_id: str) -> set[str]:
+    """Return all dish IDs the user has previously ordered (non-cancelled)."""
+    stmt = (
+        select(OrderItem.dish_id)
+        .join(Order, OrderItem.order_id == Order.id)
+        .where(Order.user_id == user_id, Order.status != "CANCELLED")
+        .distinct()
+    )
+    return set(db.scalars(stmt).all())

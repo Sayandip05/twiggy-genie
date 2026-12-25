@@ -628,3 +628,69 @@ def test_order_events_sse_auth_isolation_lifecycle_and_revocation(
     finally:
         app.dependency_overrides.clear()
         engine.dispose()
+
+
+def test_recommendations_new_vs_returning_and_meal_slots(env) -> None:
+    from app.modules.orders.service import get_meal_slot
+
+    client, sf = env
+
+    # Verify IST meal slots (UTC+05:30).
+    assert get_meal_slot(datetime(2026, 12, 25, 2, 30, tzinfo=UTC))[0] == "breakfast"  # 08:00 IST
+    assert get_meal_slot(datetime(2026, 12, 25, 7, 30, tzinfo=UTC))[0] == "lunch"  # 13:00 IST
+    assert get_meal_slot(datetime(2026, 12, 25, 11, 30, tzinfo=UTC))[0] == "snack"  # 17:00 IST
+    assert get_meal_slot(datetime(2026, 12, 25, 14, 30, tzinfo=UTC))[0] == "dinner"  # 20:00 IST
+    assert get_meal_slot(datetime(2026, 12, 25, 19, 30, tzinfo=UTC))[0] == "late_night"  # 01:00 IST
+
+    headers = _eval_headers(client, diet="veg", allergens=["peanut"], budget=500)
+
+    # New customer (0 orders): safe diverse dishes + quick chips, no favorites/last_order.
+    new_res = client.get("/api/profile/recommendations", headers=headers)
+    assert new_res.status_code == 200
+    new_data = new_res.json()
+    assert new_data["customer_type"] == "new"
+    assert new_data["order_count"] == 0
+    assert 1 <= len(new_data["items"]) <= 6
+    assert new_data["favorites"] == []
+    assert new_data["last_order"] is None
+    assert len(new_data["quick_chips"]) >= 3
+    assert len({i["cuisine"] for i in new_data["items"]}) >= 2
+    for item in new_data["items"]:
+        assert item["veg_type"] == "veg"
+        assert item["price_inr"] <= 500
+
+    # Place one safe order -> user becomes returning.
+    first_dish_id = new_data["items"][0]["dish_id"]
+    with sf() as db:
+        picked = db.get(Dish, first_dish_id)
+        assert picked is not None
+        assert "peanut" not in picked.allergens
+
+    assert (
+        client.post("/api/cart/items", json={"dish_id": first_dish_id}, headers=headers).status_code
+        == 200
+    )
+    conf_id = client.post("/api/orders/preview", headers=headers).json()["confirmation_id"]
+    placed = client.post("/api/orders", json={"confirmation_id": conf_id}, headers=headers)
+    assert placed.status_code == 201
+
+    ret_res = client.get("/api/profile/recommendations", headers=headers)
+    assert ret_res.status_code == 200
+    ret_data = ret_res.json()
+    assert ret_data["customer_type"] == "returning"
+    assert ret_data["order_count"] == 1
+    assert ret_data["last_order"] is not None
+    assert ret_data["last_order"]["can_reorder"] is True
+    assert len(ret_data["favorites"]) == 1
+    # "Something new" excludes already-ordered dish when alternatives exist.
+    assert first_dish_id not in {i["dish_id"] for i in ret_data["items"]}
+
+    # Adding a conflicting diet flips can_reorder to False.
+    assert client.patch("/api/profile", json={"diet": "jain"}, headers=headers).status_code == 200
+    with sf() as db:
+        d_obj = db.get(Dish, first_dish_id)
+        assert d_obj is not None
+        is_jain = d_obj.jain_friendly
+    if not is_jain:
+        after_patch = client.get("/api/profile/recommendations", headers=headers).json()
+        assert after_patch["last_order"]["can_reorder"] is False

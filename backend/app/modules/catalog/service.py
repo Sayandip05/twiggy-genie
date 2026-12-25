@@ -142,6 +142,20 @@ def get_dishes_by_ids(db: Session, dish_ids: list[str]) -> dict[str, Dish]:
     return {d.id: d for d in dishes}
 
 
+def get_open_restaurants_with_dishes(
+    db: Session,
+    city: str,
+) -> list[tuple[Restaurant, list[Dish]]]:
+    """Load open restaurants in a city and all their dishes in 2 bulk queries."""
+    restaurants = repository.list_restaurants(db, city=city, open_only=True)
+    if not restaurants:
+        return []
+    dishes_by_rest: dict[str, list[Dish]] = defaultdict(list)
+    for dish in repository.list_dishes_for_restaurants(db, [r.id for r in restaurants]):
+        dishes_by_rest[dish.restaurant_id].append(dish)
+    return [(r, dishes_by_rest.get(r.id, [])) for r in restaurants]
+
+
 def search_restaurants(
     db: Session,
     filters: SearchFilters,

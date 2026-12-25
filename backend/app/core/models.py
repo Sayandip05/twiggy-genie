@@ -1,5 +1,6 @@
 """Central import of all ORM models so Base.metadata is fully populated."""
 
+from app.agent.models import ChatMessageRecord, ChatSessionRecord
 from app.core.database import Base
 from app.modules.auth.models import ApiToken, EvalRateLimit, User
 from app.modules.cart.models import Cart, CartItem
@@ -11,6 +12,8 @@ __all__ = [
     "Base",
     "Cart",
     "CartItem",
+    "ChatMessageRecord",
+    "ChatSessionRecord",
     "Dish",
     "EvalRateLimit",
     "Order",

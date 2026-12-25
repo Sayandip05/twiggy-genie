@@ -21,9 +21,14 @@ from app.modules.orders import repository
 from app.modules.orders.models import Order, OrderConfirmation, OrderEvent, OrderItem
 from app.modules.orders.schemas import (
     FavoriteDishOut,
+    LastOrderItemOut,
+    LastOrderSummaryOut,
     OrderOut,
     PreviewItemOut,
     PreviewOrderResponse,
+    QuickChipOut,
+    RecommendationsResponse,
+    RecommendedDishOut,
     UserFavoritesOut,
 )
 from app.modules.safety.service import (
@@ -509,4 +514,275 @@ def get_user_favorites(db: Session, user: User, *, limit: int = 3) -> UserFavori
         top_restaurant_id=top_rest_id,
         top_restaurant_name=top_rest_name,
         dishes=safe_dishes,
+    )
+
+
+_IST = timedelta(hours=5, minutes=30)
+
+_MEAL_SLOTS: dict[str, tuple[str, tuple[str, ...]]] = {
+    "breakfast": ("Breakfast picks", ("South Indian", "Healthy", "Desserts")),
+    "lunch": ("Lunch picks", ("North Indian", "Biryani", "South Indian", "Healthy")),
+    "snack": ("Evening snacks", ("Street Food", "Chinese", "Desserts")),
+    "dinner": ("Dinner picks", ("North Indian", "Biryani", "Chinese", "Seafood")),
+    "late_night": ("Late-night bites", ("Biryani", "Chinese", "Street Food")),
+}
+
+
+def get_meal_slot(now: datetime | None = None) -> tuple[str, str, tuple[str, ...]]:
+    """Return (slot_key, label, preferred_cuisines) using IST wall-clock hour."""
+    ref = _as_utc(now or _utcnow()) + _IST
+    hour = ref.hour
+    if 5 <= hour < 11:
+        key = "breakfast"
+    elif 11 <= hour < 16:
+        key = "lunch"
+    elif 16 <= hour < 19:
+        key = "snack"
+    elif 19 <= hour < 23:
+        key = "dinner"
+    else:
+        key = "late_night"
+    label, cuisines = _MEAL_SLOTS[key]
+    return key, label, cuisines
+
+
+def _build_last_order_summary(db: Session, user: User) -> LastOrderSummaryOut | None:
+    latest = repository.get_latest_order_for_user(db, user_id=user.id)
+    if latest is None:
+        return None
+
+    restaurant = catalog_service.get_restaurant_by_id(db, latest.restaurant_id)
+    rest_name = (
+        sanitize_untrusted_text(restaurant.name, max_len=160)
+        if restaurant is not None
+        else latest.restaurant_id
+    )
+    can_reorder = True
+    blocked_reason: str | None = None
+
+    if restaurant is None or not restaurant.is_open:
+        can_reorder = False
+        blocked_reason = "Restaurant is currently closed."
+    else:
+        dishes_map = catalog_service.get_dishes_by_ids(
+            db, [item.dish_id for item in latest.items]
+        )
+        for item in latest.items:
+            dish = dishes_map.get(item.dish_id)
+            if dish is None:
+                can_reorder = False
+                blocked_reason = "One or more dishes are no longer available."
+                break
+            safety = check_dish_safety(
+                user_diet=user.diet,
+                user_allergens=user.allergens,
+                dish_veg_type=dish.veg_type,
+                jain_friendly=dish.jain_friendly,
+                dish_allergens=dish.allergens,
+                restaurant_is_open=restaurant.is_open,
+            )
+            if not safety.allowed:
+                can_reorder = False
+                blocked_reason = safety.reason or "No longer matches your diet or allergens."
+                break
+
+    return LastOrderSummaryOut(
+        order_id=latest.id,
+        restaurant_id=latest.restaurant_id,
+        restaurant_name=rest_name,
+        total_inr=latest.total_inr,
+        status=latest.status,  # type: ignore[arg-type]
+        items=[
+            LastOrderItemOut(
+                dish_id=item.dish_id,
+                dish_name=sanitize_untrusted_text(item.dish_name, max_len=160),
+                quantity=item.quantity,
+                unit_price_inr=item.unit_price_inr,
+            )
+            for item in latest.items
+        ],
+        can_reorder=can_reorder,
+        reorder_blocked_reason=blocked_reason,
+    )
+
+
+def _build_quick_chips(user: User, meal_slot: str) -> list[QuickChipOut]:
+    under_cap = 200 if user.default_budget >= 250 else max(100, user.default_budget)
+    chips = [
+        QuickChipOut(label="Spicy", prompt=f"Show me spicy options under ₹{user.default_budget}"),
+        QuickChipOut(label=f"Under ₹{under_cap}", prompt=f"Show me options under ₹{under_cap}"),
+        QuickChipOut(
+            label="Quick delivery",
+            prompt=f"Show me quick delivery options under ₹{user.default_budget} within 30 minutes",
+        ),
+    ]
+    if user.diet == "nonveg":
+        chips.append(
+            QuickChipOut(
+                label="Veg only",
+                prompt=f"Show me vegetarian options under ₹{user.default_budget}",
+            )
+        )
+    elif meal_slot == "breakfast":
+        chips.append(
+            QuickChipOut(label="Light breakfast", prompt="Show me light breakfast options")
+        )
+    else:
+        chips.append(
+            QuickChipOut(
+                label="Mild spice",
+                prompt=f"Show me mild, low-spice options under ₹{user.default_budget}",
+            )
+        )
+    return chips
+
+
+def get_user_context_facts(
+    db: Session,
+    user: User,
+    *,
+    now: datetime | None = None,
+) -> tuple[int, str, UserFavoritesOut, LastOrderSummaryOut | None]:
+    """Lightweight DB facts for Genie's prompt (skips full recommendation scoring)."""
+    order_count = repository.count_user_orders(db, user_id=user.id)
+    meal_slot, _meal_label, _cuisines = get_meal_slot(now)
+    favorites = get_user_favorites(db, user, limit=3) if order_count > 0 else UserFavoritesOut()
+    last_order = _build_last_order_summary(db, user) if order_count > 0 else None
+    return order_count, meal_slot, favorites, last_order
+
+
+def get_recommendations(
+    db: Session,
+    user: User,
+    *,
+    now: datetime | None = None,
+    limit: int = 6,
+) -> RecommendationsResponse:
+    """Fast, non-LLM recommendations built from 2 bulk catalog queries and safety filters."""
+    import re
+
+    order_count = repository.count_user_orders(db, user_id=user.id)
+    customer_type = "returning" if order_count > 0 else "new"
+    meal_slot, meal_label, preferred_cuisines = get_meal_slot(now)
+
+    favorites = get_user_favorites(db, user, limit=3) if order_count > 0 else UserFavoritesOut()
+    last_order = _build_last_order_summary(db, user) if order_count > 0 else None
+    ordered_dish_ids = (
+        repository.get_all_ordered_dish_ids(db, user_id=user.id) if order_count > 0 else set()
+    )
+
+    # Load all open restaurants and dishes for this city in 2 queries total (avoids N+1).
+    city_catalog = catalog_service.get_open_restaurants_with_dishes(db, user.city)
+
+    # Subtract ₹29 delivery fee when default budget is below free-delivery threshold (₹500).
+    max_dish_price = (
+        max(1, user.default_budget - cart_service.FLAT_DELIVERY_FEE_INR)
+        if user.default_budget < cart_service.FREE_DELIVERY_MIN_INR
+        else user.default_budget
+    )
+
+    def _base_name(name: str) -> str:
+        return re.sub(r"\s*\([^)]*\)\s*$", "", name).strip().lower()
+
+    def _collect(price_cap: int | None, exclude_ids: set[str]) -> list[RecommendedDishOut]:
+        best_by_cuisine: dict[str, list[RecommendedDishOut]] = {}
+        for rest, dishes in city_catalog:
+            for dish in dishes:
+                if dish.id in exclude_ids:
+                    continue
+                if price_cap is not None and dish.price > price_cap:
+                    continue
+                safety = check_dish_safety(
+                    user_diet=user.diet,
+                    user_allergens=user.allergens,
+                    dish_veg_type=dish.veg_type,
+                    jain_friendly=dish.jain_friendly,
+                    dish_allergens=dish.allergens,
+                    restaurant_is_open=rest.is_open,
+                )
+                if not safety.allowed:
+                    continue
+                _dist, eta = catalog_service.compute_distance_and_eta(
+                    rest,
+                    dish.prep_minutes,
+                    user,
+                )
+                reason = (
+                    f"New · {meal_label.rstrip('s')}"
+                    if customer_type == "returning"
+                    else f"Top-rated · {rest.cuisine}"
+                )
+                item = RecommendedDishOut(
+                    dish_id=dish.id,
+                    dish_name=sanitize_untrusted_text(dish.name, max_len=160),
+                    restaurant_id=rest.id,
+                    restaurant_name=sanitize_untrusted_text(rest.name, max_len=160),
+                    cuisine=rest.cuisine,
+                    veg_type=dish.veg_type,
+                    jain_friendly=dish.jain_friendly,
+                    spice_level=dish.spice_level,
+                    price_inr=dish.price,
+                    prep_minutes=dish.prep_minutes,
+                    eta_minutes=eta,
+                    rating=dish.rating,
+                    reason=reason,
+                )
+                best_by_cuisine.setdefault(rest.cuisine, []).append(item)
+                break  # Take top safe dish per restaurant for variety.
+
+        # Sort dishes within each cuisine by rating desc, price asc.
+        for items in best_by_cuisine.values():
+            items.sort(key=lambda d: (-d.rating, d.price_inr, d.eta_minutes))
+
+        # Order cuisines: current meal-slot cuisines first, then remaining by top dish rating.
+        ordered_cuisines = [c for c in preferred_cuisines if c in best_by_cuisine] + sorted(
+            (c for c in best_by_cuisine if c not in preferred_cuisines),
+            key=lambda c: -best_by_cuisine[c][0].rating,
+        )
+
+        picked: list[RecommendedDishOut] = []
+        seen_names: set[str] = set()
+        seen_ids: set[str] = set()
+
+        for allow_dup_name in (False, True):
+            if len(picked) >= limit:
+                break
+            round_idx = 0
+            while len(picked) < limit:
+                added_any = False
+                for cuisine in ordered_cuisines:
+                    bucket = best_by_cuisine[cuisine]
+                    if round_idx < len(bucket):
+                        added_any = True
+                        cand = bucket[round_idx]
+                        bname = _base_name(cand.dish_name)
+                        if cand.dish_id in seen_ids:
+                            continue
+                        if not allow_dup_name and bname in seen_names:
+                            continue
+                        picked.append(cand)
+                        seen_ids.add(cand.dish_id)
+                        seen_names.add(bname)
+                        if len(picked) >= limit:
+                            break
+                if not added_any:
+                    break
+                round_idx += 1
+        return picked
+
+    items = _collect(max_dish_price, ordered_dish_ids)
+    if not items and ordered_dish_ids:
+        items = _collect(max_dish_price, set())
+    if not items:
+        items = _collect(user.default_budget, set())
+
+    return RecommendationsResponse(
+        customer_type=customer_type,  # type: ignore[arg-type]
+        order_count=order_count,
+        meal_slot=meal_slot,  # type: ignore[arg-type]
+        meal_label=meal_label,
+        items=items,
+        favorites=favorites.dishes,
+        last_order=last_order,
+        quick_chips=_build_quick_chips(user, meal_slot),
     )

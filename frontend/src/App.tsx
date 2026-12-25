@@ -4,18 +4,21 @@ import {
   ArrowUpRight,
   CheckCircle2,
   ChevronDown,
+  Clock,
   Flame,
   Loader2,
   Mic,
   MicOff,
-  PanelRight,
+  PanelLeft,
   RefreshCw,
   RotateCcw,
   Settings,
-  ShieldCheck,
+  ShoppingBag,
+  Sparkles,
   Square,
-  UtensilsCrossed,
+  Star,
   Volume2,
+  X,
   XCircle,
 } from "lucide-react";
 import { CartDrawer } from "./components/CartDrawer";
@@ -25,37 +28,14 @@ import { api, ApiError, getStoredToken, setStoredToken } from "./lib/api";
 import {
   type CartData,
   type ChatMessage,
+  type ChatSessionSummary,
   type OrderData,
   type OrderStatus,
   type PreviewData,
+  type RecommendationsData,
   type ToolTraceItem,
-  type UserFavorites,
   type UserProfile,
 } from "./types";
-
-const SUGGESTION_CARDS = [
-  {
-    id: "spicy",
-    title: "Spicy under ₹300",
-    subtitle: "Arrives in 30 mins",
-    prompt: "Order something spicy under ₹300 that arrives in 30 minutes.",
-    icon: Flame,
-  },
-  {
-    id: "jain",
-    title: "Safe Jain Dinner",
-    subtitle: "Verified Jain-friendly",
-    prompt: "Find me a verified Jain-friendly dinner with no peanuts.",
-    icon: ShieldCheck,
-  },
-  {
-    id: "quick",
-    title: "Top-Rated Near Me",
-    subtitle: "Best rated open kitchens",
-    prompt: "Show me top-rated open restaurants near me under ₹400.",
-    icon: UtensilsCrossed,
-  },
-] as const;
 
 const ORDER_STEPS: OrderStatus[] = [
   "PLACED",
@@ -429,7 +409,17 @@ function OrderStatusCard({
 export default function App() {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [cart, setCart] = useState<CartData | null>(null);
-  const [favorites, setFavorites] = useState<UserFavorites | null>(null);
+  const [recs, setRecs] = useState<RecommendationsData | null>(null);
+  const [pastSessions, setPastSessions] = useState<ChatSessionSummary[]>([]);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [loadingHistory, setLoadingHistory] = useState(false);
+  const [loadingSession, setLoadingSession] = useState(false);
+  const [viewingPast, setViewingPast] = useState<{
+    session_id: string;
+    title: string;
+    messages: ChatMessage[];
+  } | null>(null);
+  const [isReadOnly, setIsReadOnly] = useState(false);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [profileOpen, setProfileOpen] = useState(false);
   const [cartOpen, setCartOpen] = useState(false);
@@ -447,6 +437,7 @@ export default function App() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const orderStreamsRef = useRef<Map<string, AbortController>>(new Map());
   const lastOrderStatusRef = useRef<Map<string, OrderStatus>>(new Map());
+  const sessionReqIdRef = useRef(0);
 
   const stopOrderStream = useCallback((orderId: string) => {
     const controller = orderStreamsRef.current.get(orderId);
@@ -553,12 +544,24 @@ export default function App() {
     }
   }, []);
 
-  const refreshFavorites = useCallback(async () => {
+  const refreshRecommendations = useCallback(async () => {
     try {
-      const data = await api.getFavorites();
-      setFavorites(data);
+      const data = await api.getRecommendations();
+      setRecs(data);
     } catch {
-      setFavorites(null);
+      setRecs(null);
+    }
+  }, []);
+
+  const refreshPastSessions = useCallback(async () => {
+    setLoadingHistory(true);
+    try {
+      const rows = await api.listChatSessions();
+      setPastSessions(rows);
+    } catch {
+      setPastSessions([]);
+    } finally {
+      setLoadingHistory(false);
     }
   }, []);
 
@@ -569,15 +572,20 @@ export default function App() {
       .me()
       .then((u) => {
         setUser(u);
-        return Promise.all([refreshCart(), refreshFavorites()]);
+        return Promise.all([
+          refreshCart(),
+          refreshRecommendations(),
+          refreshPastSessions(),
+        ]);
       })
       .catch(() => {
         setStoredToken(null);
         setUser(null);
         setCart(null);
-        setFavorites(null);
+        setRecs(null);
+        setPastSessions([]);
       });
-  }, [refreshCart, refreshFavorites]);
+  }, [refreshCart, refreshRecommendations, refreshPastSessions]);
 
   useEffect(() => {
     threadEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -587,22 +595,76 @@ export default function App() {
     setUser(nextUser);
     if (nextUser) {
       void refreshCart();
-      void refreshFavorites();
+      void refreshRecommendations();
+      void refreshPastSessions();
     } else {
       stopAllOrderStreams();
       setCart(null);
-      setFavorites(null);
+      setRecs(null);
+      setPastSessions([]);
+      setHistoryOpen(false);
+      setLoadingSession(false);
+      setViewingPast(null);
+      sessionReqIdRef.current += 1;
+      setIsReadOnly(false);
       setSessionId(null);
+      setMessages([]);
     }
   }
 
   async function handleNewChat() {
-    if (sessionId && user) {
-      api.resetChatSession(sessionId).catch(() => {});
-    }
+    // Never spawn a new active session while peeking at history or mid-order.
+    if (viewingPast || (messages.length > 0 && !isReadOnly)) return;
+    sessionReqIdRef.current += 1;
+    setLoadingSession(false);
+    setViewingPast(null);
     stopAllOrderStreams();
     setSessionId(null);
+    setIsReadOnly(false);
     setMessages([]);
+    if (user) {
+      void refreshRecommendations();
+      void refreshPastSessions();
+    }
+  }
+
+  function handleBackToCurrentChat() {
+    sessionReqIdRef.current += 1;
+    setLoadingSession(false);
+    setViewingPast(null);
+    setHistoryOpen(false);
+  }
+
+  async function handleOpenPastSession(targetId: string) {
+    const reqId = ++sessionReqIdRef.current;
+    setHistoryOpen(false);
+    setLoadingSession(true);
+    setViewingPast({ session_id: targetId, title: "Past chat", messages: [] });
+    try {
+      const detail = await api.getChatSession(targetId);
+      if (sessionReqIdRef.current !== reqId) return;
+      setViewingPast({
+        session_id: detail.session_id,
+        title: detail.title,
+        messages: detail.messages.map((m, idx) => ({
+          id: `${detail.session_id}-${idx}`,
+          role: m.role,
+          content: m.content,
+          timestamp: new Date(m.timestamp * 1000).toLocaleTimeString([], {
+            hour: "2-digit",
+            minute: "2-digit",
+          }),
+        })),
+      });
+    } catch {
+      if (sessionReqIdRef.current !== reqId) return;
+      setViewingPast(null);
+      setMicNote("Could not load that past chat. Please try again.");
+    } finally {
+      if (sessionReqIdRef.current === reqId) {
+        setLoadingSession(false);
+      }
+    }
   }
 
   function handlePreviewFromCart(preview: PreviewData) {
@@ -716,6 +778,11 @@ export default function App() {
         } else if (event === "done") {
           if (typeof data.session_id === "string") {
             setSessionId(data.session_id);
+          }
+          if (data.read_only === true) {
+            setIsReadOnly(true);
+            void refreshRecommendations();
+            void refreshPastSessions();
           }
           patchAssistant((m) => ({ ...m, isStreaming: false }));
         } else if (event === "error") {
@@ -838,12 +905,26 @@ export default function App() {
     user?.email?.split("@")[0] ||
     "there";
   const cartCount = cart?.item_count ?? 0;
+  const displayedMessages = viewingPast ? viewingPast.messages : messages;
+  const hasActiveUnfinishedChat = messages.length > 0 && !isReadOnly;
+  const canStartNewChat = !viewingPast && isReadOnly && messages.length > 0;
+  const activeChatTitle =
+    messages.find((m) => m.role === "user")?.content?.trim().slice(0, 42) || "Current chat";
 
   return (
     <div className="genie-canvas relative flex h-dvh w-full flex-col overflow-hidden text-[#37353b]">
       {/* Top floating bar */}
       <header className="relative z-10 flex w-full items-center justify-between px-4 pt-[max(0.9rem,env(safe-area-inset-top))] pb-3 sm:px-6 md:px-8 xl:px-10 xl:py-5">
         <div className="flex items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => setHistoryOpen(true)}
+            className="flex h-9 w-9 items-center justify-center rounded-full border border-white/80 bg-[#ebe7ed]/80 text-[#6d6770] shadow-xs backdrop-blur-md transition hover:bg-white lg:hidden"
+            aria-label="Open chat history"
+            title="Chat history"
+          >
+            <PanelLeft className="h-[17px] w-[17px]" strokeWidth={1.75} />
+          </button>
           <div className="genie-squircle-sm flex h-9 w-9 items-center justify-center rounded-[11px] text-white md:h-10 md:w-10">
             <GenieMark className="h-5 w-5 md:h-[22px] md:w-[22px]" />
           </div>
@@ -853,7 +934,7 @@ export default function App() {
         </div>
 
         <div className="flex items-center gap-2 sm:gap-2.5">
-          {messages.length > 0 && (
+          {canStartNewChat && (
             <button
               type="button"
               onClick={handleNewChat}
@@ -880,10 +961,10 @@ export default function App() {
             type="button"
             onClick={() => setCartOpen(true)}
             className="relative flex h-9 w-9 items-center justify-center rounded-full border border-white/80 bg-[#ebe7ed]/80 text-[#6d6770] shadow-xs backdrop-blur-md transition hover:bg-white lg:hidden"
-            aria-label="Open cart panel"
-            title="Open live cart"
+            aria-label="Open cart bag"
+            title="Open cart"
           >
-            <PanelRight className="h-[17px] w-[17px]" strokeWidth={1.75} />
+            <ShoppingBag className="h-[17px] w-[17px]" strokeWidth={1.75} />
             {cartCount > 0 && (
               <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#dc8970] px-1 text-[10px] font-bold text-white">
                 {cartCount}
@@ -905,7 +986,35 @@ export default function App() {
 
       {/* Main area */}
       <main className="relative z-10 flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-4 sm:px-6 md:px-8">
-        {messages.length === 0 ? (
+        {loadingSession ? (
+          <div
+            className="mx-auto w-full max-w-2xl flex-1 space-y-4 py-6 lg:max-w-3xl xl:max-w-4xl"
+            aria-busy="true"
+            aria-label="Loading chat history"
+          >
+            <div className="flex justify-end">
+              <div className="h-10 w-44 animate-pulse rounded-2xl rounded-br-md bg-black/10 sm:w-56" />
+            </div>
+            <div className="flex items-start gap-2.5">
+              <div className="h-8 w-8 shrink-0 animate-pulse rounded-[10px] bg-black/10" />
+              <div className="genie-card w-full max-w-[78%] space-y-2 rounded-2xl rounded-tl-md p-4">
+                <div className="h-3.5 w-3/4 animate-pulse rounded-full bg-black/10" />
+                <div className="h-3.5 w-full animate-pulse rounded-full bg-black/8" />
+                <div className="h-3.5 w-1/2 animate-pulse rounded-full bg-black/8" />
+              </div>
+            </div>
+            <div className="flex justify-end">
+              <div className="h-10 w-36 animate-pulse rounded-2xl rounded-br-md bg-black/10 sm:w-48" />
+            </div>
+            <div className="flex items-start gap-2.5">
+              <div className="h-8 w-8 shrink-0 animate-pulse rounded-[10px] bg-black/10" />
+              <div className="genie-card w-full max-w-[72%] space-y-2 rounded-2xl rounded-tl-md p-4">
+                <div className="h-3.5 w-2/3 animate-pulse rounded-full bg-black/10" />
+                <div className="h-3.5 w-5/6 animate-pulse rounded-full bg-black/8" />
+              </div>
+            </div>
+          </div>
+        ) : displayedMessages.length === 0 ? (
           <div className="mx-auto flex w-full max-w-xl flex-1 flex-col items-center justify-between gap-8 py-6 sm:py-8 md:max-w-2xl md:py-10 lg:py-12 xl:max-w-3xl 2xl:max-w-4xl">
             <div className="my-auto flex flex-col items-center text-center">
               <div className="genie-squircle mb-5 flex h-16 w-16 items-center justify-center rounded-[20px] text-white sm:mb-6 sm:h-[74px] sm:w-[74px] sm:rounded-[22px] xl:h-20 xl:w-20 xl:rounded-[24px]">
@@ -923,54 +1032,87 @@ export default function App() {
                 and allergies, and get it to your door.
               </p>
 
-              {favorites && favorites.dishes.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    void submitMessage(
-                      `Order my usual: ${favorites.dishes[0].dish_name} from ${favorites.dishes[0].restaurant_name}.`,
-                    )
-                  }
-                  className="mt-4 inline-flex items-center gap-1.5 rounded-full border border-white/90 bg-white/75 px-3.5 py-1.5 text-xs font-medium text-[#3d3942] shadow-xs backdrop-blur-md transition hover:bg-white"
-                >
-                  <RotateCcw className="h-3.5 w-3.5 text-[#dc8970]" />
-                  <span>
-                    Your usual: {favorites.dishes[0].dish_name} ({favorites.dishes[0].restaurant_name})
-                  </span>
-                </button>
-              )}
             </div>
 
-            <div className="grid w-full grid-cols-1 gap-2.5 sm:grid-cols-3 sm:gap-3.5 md:gap-4 xl:gap-5">
-              {SUGGESTION_CARDS.map((card) => {
-                const Icon = card.icon;
-                return (
-                  <button
-                    key={card.id}
-                    type="button"
-                    onClick={() => void submitMessage(card.prompt)}
-                    className="genie-card group flex flex-row items-center gap-3.5 rounded-[20px] p-3.5 text-left transition duration-200 hover:-translate-y-0.5 sm:flex-col sm:items-start sm:gap-0 sm:rounded-[22px] sm:p-4 md:p-5"
-                  >
-                    <div className="genie-squircle-sm flex h-10 w-10 shrink-0 items-center justify-center rounded-[13px] text-white transition group-hover:scale-[1.03] sm:mb-5 sm:h-11 sm:w-11 sm:rounded-[14px] xl:mb-6 xl:h-12 xl:w-12">
-                      <Icon className="h-5 w-5" strokeWidth={1.8} />
-                    </div>
-                    <div className="min-w-0">
-                      <p className="text-[14px] font-semibold leading-snug text-[#2f2d33] sm:text-[14.5px] xl:text-[15.5px]">
-                        {card.title}
-                      </p>
-                      <p className="mt-0.5 text-[11.5px] text-[#9b959d] sm:mt-1 xl:text-[12.5px]">
-                        {card.subtitle}
-                      </p>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
+            {user && recs && recs.items.length > 0 && (
+              <div className="w-full space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                  <p className="flex items-center gap-1.5 text-xs font-semibold text-[#4a464f]">
+                    <Sparkles className="h-3.5 w-3.5 text-[#d85d38]" />
+                    {recs.customer_type === "returning"
+                      ? `Something new · ${recs.meal_label}`
+                      : `${recs.meal_label} in ${user.city} · under ₹${user.default_budget}`}
+                  </p>
+                  <span className="text-[11px] text-[#8b858d]">
+                    Safe for your diet &amp; allergies
+                  </span>
+                </div>
+
+                <div className="grid w-full grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  {recs.items.slice(0, 6).map((item) => (
+                    <button
+                      key={item.dish_id}
+                      type="button"
+                      onClick={() =>
+                        void submitMessage(
+                          `Order ${item.dish_name} from ${item.restaurant_name}.`,
+                        )
+                      }
+                      className="genie-card group flex flex-col justify-between rounded-[20px] p-4 text-left transition duration-200 hover:-translate-y-0.5 hover:border-[#ee845f]/50"
+                    >
+                      <div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 rounded-full bg-black/[0.04] px-2 py-0.5 text-[10.5px] font-medium text-[#5e5962]">
+                            <span
+                              className={`h-1.5 w-1.5 rounded-full ${
+                                item.veg_type === "veg"
+                                  ? "bg-emerald-500"
+                                  : item.veg_type === "egg"
+                                    ? "bg-amber-500"
+                                    : "bg-red-500"
+                              }`}
+                            />
+                            {item.cuisine}
+                          </span>
+                          <span className="text-[13.5px] font-bold text-[#2f2d33]">
+                            ₹{item.price_inr}
+                          </span>
+                        </div>
+
+                        <p className="mt-2.5 line-clamp-1 text-[14.5px] font-semibold text-[#2f2d33] group-hover:text-[#c94e2a]">
+                          {item.dish_name}
+                        </p>
+                        <p className="mt-0.5 truncate text-[12px] text-[#7c7680]">
+                          {item.restaurant_name}
+                        </p>
+                      </div>
+
+                      <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-black/5 pt-2.5 text-[11px] font-medium text-[#6d6770]">
+                        <span className="inline-flex items-center gap-0.5">
+                          <Star className="h-3 w-3 fill-amber-400 text-amber-400" />
+                          {item.rating.toFixed(1)}
+                        </span>
+                        <span className="inline-flex items-center gap-0.5">
+                          <Clock className="h-3 w-3" />
+                          {item.eta_minutes}m
+                        </span>
+                        {item.spice_level >= 3 && (
+                          <span className="inline-flex items-center gap-0.5 rounded-full bg-orange-50 px-1.5 py-0.5 text-[10px] text-orange-700">
+                            <Flame className="h-2.5 w-2.5" />
+                            Spicy
+                          </span>
+                        )}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         ) : (
           <div className="mx-auto w-full max-w-2xl flex-1 py-4 lg:max-w-3xl xl:max-w-4xl">
             <div className="space-y-4 pb-4">
-              {messages.map((msg) => (
+              {displayedMessages.map((msg) => (
                 <div
                   key={msg.id}
                   className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}
@@ -1062,63 +1204,91 @@ export default function App() {
             <Settings className="h-[18px] w-[18px] sm:h-[19px] sm:w-[19px]" strokeWidth={1.75} />
           </button>
 
-          <form
-            onSubmit={handleFormSubmit}
-            className="genie-composer flex h-11 flex-1 items-center gap-1.5 rounded-full pl-3.5 pr-1.5 sm:h-12 sm:gap-2 sm:pl-4 md:h-[52px]"
-          >
-            <button
-              type="button"
-              disabled={transcribing}
-              onClick={() => void toggleVoiceInput()}
-              className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full transition ${
-                listening
-                  ? "animate-pulse bg-red-100 text-red-600"
-                  : transcribing
-                    ? "bg-black/5 text-[#5e5962]"
-                    : "text-[#8b858d] hover:bg-black/5 hover:text-[#37353b]"
-              }`}
-              aria-label={
-                transcribing
-                  ? "Transcribing voice"
-                  : listening
-                    ? "Stop recording"
-                    : "Start voice input"
-              }
-              aria-pressed={listening}
-              title={
-                transcribing
-                  ? "Transcribing..."
-                  : listening
-                    ? "Recording… click to stop & transcribe"
-                    : "Voice input (Sarvam AI)"
-              }
+          {viewingPast ? (
+            <div className="genie-composer flex h-12 flex-1 items-center justify-between gap-3 rounded-full px-4">
+              <span className="truncate text-xs font-medium text-[#6d6770] sm:text-sm">
+                Viewing past chat (read-only)
+              </span>
+              <button
+                type="button"
+                onClick={handleBackToCurrentChat}
+                className="genie-send-btn shrink-0 rounded-full px-4 py-1.5 text-xs font-semibold text-white"
+              >
+                {messages.length > 0 ? "Back to current chat" : "Back"}
+              </button>
+            </div>
+          ) : isReadOnly ? (
+            <div className="genie-composer flex h-12 flex-1 items-center justify-between gap-3 rounded-full px-4">
+              <span className="truncate text-xs font-medium text-[#6d6770] sm:text-sm">
+                Order complete. Start a new chat for your next order.
+              </span>
+              <button
+                type="button"
+                onClick={() => void handleNewChat()}
+                className="genie-send-btn shrink-0 rounded-full px-4 py-1.5 text-xs font-semibold text-white"
+              >
+                New chat
+              </button>
+            </div>
+          ) : (
+            <form
+              onSubmit={handleFormSubmit}
+              className="genie-composer flex h-11 flex-1 items-center gap-1.5 rounded-full pl-3.5 pr-1.5 sm:h-12 sm:gap-2 sm:pl-4 md:h-[52px]"
             >
-              {transcribing ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : listening ? (
-                <MicOff className="h-4 w-4" strokeWidth={1.9} />
-              ) : (
-                <Mic className="h-4 w-4" strokeWidth={1.9} />
-              )}
-            </button>
+              <button
+                type="button"
+                disabled={transcribing}
+                onClick={() => void toggleVoiceInput()}
+                className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full transition ${
+                  listening
+                    ? "animate-pulse bg-red-100 text-red-600"
+                    : transcribing
+                      ? "bg-black/5 text-[#5e5962]"
+                      : "text-[#8b858d] hover:bg-black/5 hover:text-[#37353b]"
+                }`}
+                aria-label={
+                  transcribing
+                    ? "Transcribing voice"
+                    : listening
+                      ? "Stop recording"
+                      : "Start voice input"
+                }
+                aria-pressed={listening}
+                title={
+                  transcribing
+                    ? "Transcribing..."
+                    : listening
+                      ? "Recording… click to stop & transcribe"
+                      : "Voice input (Sarvam AI)"
+                }
+              >
+                {transcribing ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : listening ? (
+                  <MicOff className="h-4 w-4" strokeWidth={1.9} />
+                ) : (
+                  <Mic className="h-4 w-4" strokeWidth={1.9} />
+                )}
+              </button>
 
-            <input
-              type="text"
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              placeholder={user ? "Ask Twiggy Genie anything..." : "Sign in to chat with Genie..."}
-              className="min-w-0 flex-1 bg-transparent text-[13.5px] text-[#333137] placeholder-[#a09aa2] outline-none sm:text-[14px] md:text-[15px]"
-            />
+              <input
+                type="text"
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                placeholder={user ? "Ask Twiggy Genie anything..." : "Sign in to chat with Genie..."}
+                className="min-w-0 flex-1 bg-transparent text-[13.5px] text-[#333137] placeholder-[#a09aa2] outline-none sm:text-[14px] md:text-[15px]"
+              />
 
-            <button
-              type="submit"
-              disabled={!draft.trim() || sending}
-              className="genie-send-btn flex h-8 shrink-0 items-center gap-1 rounded-full px-3.5 text-[12.5px] font-semibold text-white transition sm:h-9 sm:px-4 sm:text-[13px] md:h-10 md:px-5"
-            >
-              <span>{sending ? "..." : "Send"}</span>
-              <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={2.2} />
-            </button>
-          </form>
+              <button
+                type="submit"
+                disabled={!draft.trim() || sending}
+                className="genie-send-btn flex h-8 shrink-0 items-center gap-1 rounded-full px-3.5 text-[12.5px] font-semibold text-white transition sm:h-9 sm:px-4 sm:text-[13px] md:h-10 md:px-5"
+              >
+                <span>{sending ? "..." : "Send"}</span>
+                <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={2.2} />
+              </button>
+            </form>
+          )}
         </div>
         {micNote && (
           <p className="mx-auto mt-1.5 max-w-md text-center text-[11.5px] text-[#7a6f75]">
@@ -1128,12 +1298,22 @@ export default function App() {
 
         <button
           type="button"
+          onClick={() => setHistoryOpen(true)}
+          className="genie-card fixed left-6 bottom-6 z-20 hidden h-11 w-11 items-center justify-center rounded-full text-[#6f6973] transition hover:text-[#2f2d33] lg:flex xl:left-8"
+          aria-label="Open chat history"
+          title="Chat history"
+        >
+          <PanelLeft className="h-[18px] w-[18px]" strokeWidth={1.75} />
+        </button>
+
+        <button
+          type="button"
           onClick={() => setCartOpen(true)}
           className="genie-card fixed right-6 bottom-6 z-20 hidden h-11 w-11 items-center justify-center rounded-full text-[#6f6973] transition hover:text-[#2f2d33] lg:flex xl:right-8"
-          aria-label="Toggle cart panel"
-          title="Open live cart"
+          aria-label="Open cart bag"
+          title="Open cart"
         >
-          <PanelRight className="h-[18px] w-[18px]" strokeWidth={1.75} />
+          <ShoppingBag className="h-[18px] w-[18px]" strokeWidth={1.75} />
           {cartCount > 0 && (
             <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#dc8970] px-1 text-[10px] font-bold text-white">
               {cartCount}
@@ -1157,6 +1337,130 @@ export default function App() {
         onPreviewCreated={handlePreviewFromCart}
         onRequestSignIn={() => setProfileOpen(true)}
       />
+
+      {historyOpen && (
+        <div
+          className="fixed inset-0 z-50 flex"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Chat history"
+        >
+          <aside className="genie-card relative flex h-full w-[88vw] max-w-xs flex-col rounded-r-3xl p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] text-[#333137] sm:p-6">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="genie-squircle-sm flex h-9 w-9 items-center justify-center rounded-xl text-white">
+                  <PanelLeft className="h-4 w-4" />
+                </div>
+                <div>
+                  <h2 className="text-base font-semibold leading-tight">Chat History</h2>
+                  <p className="text-xs text-[#8b858d]">Read-only past chats</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setHistoryOpen(false)}
+                className="flex h-8 w-8 items-center justify-center rounded-full bg-black/5 text-[#5e5962] transition hover:bg-black/10"
+                aria-label="Close chat history"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {user && canStartNewChat && (
+              <button
+                type="button"
+                onClick={() => {
+                  setHistoryOpen(false);
+                  void handleNewChat();
+                }}
+                className="genie-send-btn mt-4 flex w-full items-center justify-center gap-1.5 rounded-full py-2 text-xs font-semibold text-white transition"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                New chat
+              </button>
+            )}
+
+            <div className="mt-4 flex-1 space-y-2 overflow-y-auto pr-1">
+              {user && messages.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleBackToCurrentChat}
+                  className={`flex w-full items-center justify-between gap-2 rounded-2xl border px-3.5 py-2.5 text-left text-xs transition ${
+                    !viewingPast
+                      ? "border-[#ee845f]/50 bg-[#fff5f1]"
+                      : "border-black/10 bg-white hover:bg-[#fff8f5]"
+                  }`}
+                >
+                  <span className="truncate font-semibold text-[#2f2d33]">{activeChatTitle}</span>
+                  <span
+                    className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                      hasActiveUnfinishedChat
+                        ? "bg-emerald-50 text-emerald-700"
+                        : "bg-black/5 text-[#6d6770]"
+                    }`}
+                  >
+                    {hasActiveUnfinishedChat ? "Current" : "Ordered"}
+                  </span>
+                </button>
+              )}
+              {!user ? (
+                <div className="flex h-full flex-col items-center justify-center text-center">
+                  <p className="text-sm font-medium text-[#3f3c43]">Sign in to see past chats</p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHistoryOpen(false);
+                      setProfileOpen(true);
+                    }}
+                    className="genie-send-btn mt-3 rounded-full px-5 py-2 text-xs font-semibold text-white"
+                  >
+                    Sign in
+                  </button>
+                </div>
+              ) : loadingHistory && pastSessions.length === 0 ? (
+                <div className="space-y-2" aria-busy="true" aria-label="Loading past chats">
+                  {[0, 1, 2, 3].map((idx) => (
+                    <div
+                      key={idx}
+                      className="flex items-center justify-between gap-2 rounded-2xl border border-black/6 bg-white/70 px-3.5 py-3"
+                    >
+                      <div className="h-3 w-2/3 animate-pulse rounded-full bg-black/10" />
+                      <div className="h-4 w-12 animate-pulse rounded-full bg-black/8" />
+                    </div>
+                  ))}
+                </div>
+              ) : pastSessions.length === 0 ? (
+                <div className="flex h-full flex-col items-center justify-center text-center">
+                  <p className="text-sm font-medium text-[#3f3c43]">No past chats yet</p>
+                  <p className="mt-1 max-w-[220px] text-xs leading-relaxed text-[#8b858d]">
+                    Finished orders and earlier chats show up here as read-only records.
+                  </p>
+                </div>
+              ) : (
+                pastSessions.map((s) => (
+                  <button
+                    key={s.session_id}
+                    type="button"
+                    onClick={() => void handleOpenPastSession(s.session_id)}
+                    className="flex w-full items-center justify-between gap-2 rounded-2xl border border-black/8 bg-white/80 px-3.5 py-2.5 text-left text-xs transition hover:bg-white"
+                  >
+                    <span className="truncate font-medium text-[#2f2d33]">{s.title}</span>
+                    <span className="shrink-0 rounded-full bg-black/5 px-2 py-0.5 text-[10px] text-[#6d6770]">
+                      {s.order_placed ? "Ordered" : `${s.message_count} msgs`}
+                    </span>
+                  </button>
+                ))
+              )}
+            </div>
+          </aside>
+          <button
+            type="button"
+            onClick={() => setHistoryOpen(false)}
+            className="flex-1 bg-black/15 backdrop-blur-[2px]"
+            aria-label="Close chat history backdrop"
+          />
+        </div>
+      )}
     </div>
   );
 }

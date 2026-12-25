@@ -1,9 +1,12 @@
 import type {
   AuthResponse,
   CartData,
+  ChatSessionDetail,
+  ChatSessionSummary,
   DietType,
   OrderData,
   PreviewData,
+  RecommendationsData,
   UserFavorites,
   UserProfile,
 } from "../types";
@@ -179,6 +182,13 @@ export const api = {
     return request<CartData>("/api/cart");
   },
 
+  addCartItem(dishId: string, quantity = 1): Promise<CartData> {
+    return request<CartData>("/api/cart/items", {
+      method: "POST",
+      body: JSON.stringify({ dish_id: dishId, quantity }),
+    });
+  },
+
   updateCartItem(dishId: string, quantity: number): Promise<CartData> {
     return request<CartData>(`/api/cart/items/${encodeURIComponent(dishId)}`, {
       method: "PATCH",
@@ -217,8 +227,26 @@ export const api = {
     });
   },
 
+  archiveChatSession(sessionId: string): Promise<void> {
+    return request<void>(`/api/chat/sessions/${encodeURIComponent(sessionId)}/archive`, {
+      method: "POST",
+    });
+  },
+
+  listChatSessions(): Promise<ChatSessionSummary[]> {
+    return request<ChatSessionSummary[]>("/api/chat/sessions");
+  },
+
+  getChatSession(sessionId: string): Promise<ChatSessionDetail> {
+    return request<ChatSessionDetail>(`/api/chat/sessions/${encodeURIComponent(sessionId)}`);
+  },
+
   getFavorites(): Promise<UserFavorites> {
     return request<UserFavorites>("/api/profile/favorites");
+  },
+
+  getRecommendations(): Promise<RecommendationsData> {
+    return request<RecommendationsData>("/api/profile/recommendations");
   },
 
   async transcribeAudio(
