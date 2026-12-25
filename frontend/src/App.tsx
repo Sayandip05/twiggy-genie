@@ -1096,23 +1096,18 @@ export default function App() {
             </div>
           </div>
         ) : displayedMessages.length === 0 ? (
-          <div className="mx-auto flex w-full max-w-xl flex-1 flex-col items-center justify-between gap-8 py-6 sm:py-8 md:max-w-2xl md:py-10 lg:py-12 xl:max-w-3xl 2xl:max-w-4xl">
-            <div className="my-auto flex flex-col items-center text-center">
-              <div className="genie-squircle mb-5 flex h-16 w-16 items-center justify-center rounded-[20px] text-white sm:mb-6 sm:h-[74px] sm:w-[74px] sm:rounded-[22px] xl:h-20 xl:w-20 xl:rounded-[24px]">
-                <GenieMark className="h-9 w-9 sm:h-10 sm:w-10 xl:h-11 xl:w-11" />
-              </div>
-
+          <div className="mx-auto flex w-full max-w-xl flex-1 flex-col items-center justify-start gap-7 pt-6 pb-4 sm:pt-8 md:max-w-2xl lg:gap-8 lg:pt-10 xl:max-w-3xl 2xl:max-w-4xl">
+            <div className="flex flex-col items-center text-center">
               <p className="genie-hero-greeting font-medium leading-tight tracking-tight text-[#a09aa1]">
                 Hi, {displayName}
               </p>
               <h1 className="genie-hero-title mt-1 font-bold leading-tight tracking-[-0.025em] text-[#353339]">
                 What are you craving today?
               </h1>
-              <p className="mt-3 max-w-sm text-[13px] leading-relaxed text-[#8d878f] sm:max-w-md sm:text-[14px] xl:max-w-lg xl:text-[15px]">
+              <p className="mt-2.5 max-w-sm text-[13px] leading-relaxed text-[#8d878f] sm:max-w-md sm:text-[14px] xl:max-w-lg xl:text-[15px]">
                 Tell us what you want to eat. We&apos;ll find it, check your diet
                 and allergies, and get it to your door.
               </p>
-
             </div>
 
             {user && recs && recs.items.length > 0 && (
