@@ -94,7 +94,7 @@ def build_tool_specs() -> list[StructuredTool]:
         StructuredTool.from_function(
             func=_noop,
             name="search_restaurants",
-            description="Search open restaurants matching filters and user safety profile.",
+            description="Search open kitchens with up to 3 safe matching dishes each.",
             args_schema=SearchRestaurantsArgs,
         ),
         StructuredTool.from_function(
@@ -208,8 +208,18 @@ def _compact_tool_payload_for_llm(name: str, result: dict[str, Any]) -> dict[str
                 "rating": r.get("rating"),
                 "eta_min": r.get("eta_minutes"),
                 "open": r.get("is_open"),
+                "dishes": [
+                    {
+                        "id": d.get("id"),
+                        "name": d.get("name"),
+                        "price": d.get("price"),
+                        "spice": d.get("spice_level"),
+                        "veg": d.get("veg_type"),
+                    }
+                    for d in (r.get("matching_dishes") or [])[:3]
+                ],
             }
-            for r in (data.get("restaurants") or [])[:8]
+            for r in (data.get("restaurants") or [])[:6]
         ]
         return {"ok": True, "data": {"count": data.get("count", 0), "restaurants": compact_rows}}
     if name == "get_menu":

@@ -84,7 +84,7 @@ def search_restaurants(
     open_only: bool = True,
     limit: int = 20,
 ) -> RestaurantSearchResult:
-    """Search restaurants matching filters and the user's safety profile."""
+    """Search open restaurants and return up to 3 safe matching dishes per restaurant."""
     filters = SearchFilters(
         city=city,
         cuisine=cuisine,

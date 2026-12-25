@@ -20,6 +20,16 @@ class DishOut(BaseModel):
     rating: float
 
 
+class DishPreview(BaseModel):
+    """Compact LLM-safe dish preview returned inside search_restaurants."""
+
+    id: str
+    name: str
+    price: int
+    spice_level: int
+    veg_type: Literal["veg", "egg", "nonveg"]
+
+
 class RestaurantSummary(BaseModel):
     """LLM-safe restaurant summary (excludes untrusted free-text description)."""
 
@@ -35,6 +45,7 @@ class RestaurantSummary(BaseModel):
     price_band: int
     distance_km: float | None = None
     eta_minutes: int | None = None
+    matching_dishes: list[DishPreview] = Field(default_factory=list)
 
 
 class RestaurantDetail(RestaurantSummary):

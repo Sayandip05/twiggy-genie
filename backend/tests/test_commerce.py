@@ -694,3 +694,28 @@ def test_recommendations_new_vs_returning_and_meal_slots(env) -> None:
     if not is_jain:
         after_patch = client.get("/api/profile/recommendations", headers=headers).json()
         assert after_patch["last_order"]["can_reorder"] is False
+
+
+def test_search_restaurants_returns_up_to_3_safe_matching_dishes(env) -> None:
+    client, sf = env
+    headers = _eval_headers(client, diet="veg", allergens=["peanut"])
+    res = client.get(
+        "/api/restaurants",
+        params={"veg_only": True, "max_price": 300, "min_spice": 3, "limit": 5},
+        headers=headers,
+    )
+    assert res.status_code == 200
+    rows = res.json()
+    assert len(rows) > 0
+    with sf() as db:
+        for rest in rows:
+            dishes = rest["matching_dishes"]
+            assert 1 <= len(dishes) <= 3
+            for d in dishes:
+                assert set(d.keys()) == {"id", "name", "price", "spice_level", "veg_type"}
+                assert d["veg_type"] == "veg"
+                assert d["price"] <= 300
+                assert d["spice_level"] >= 3
+                db_dish = db.get(Dish, d["id"])
+                assert db_dish is not None
+                assert "peanut" not in (db_dish.allergens or [])

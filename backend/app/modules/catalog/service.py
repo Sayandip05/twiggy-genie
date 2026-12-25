@@ -12,6 +12,7 @@ from app.modules.catalog import repository
 from app.modules.catalog.models import Dish, Restaurant
 from app.modules.catalog.schemas import (
     DishOut,
+    DishPreview,
     MenuResponse,
     RestaurantDetail,
     RestaurantSummary,
@@ -100,6 +101,7 @@ def _build_restaurant_model(
     distance_km: float | None,
     eta_minutes: int | None,
     include_description: bool,
+    matching_dishes: list[DishPreview] | None = None,
 ) -> RestaurantSummary | RestaurantDetail:
     base = {
         "id": restaurant.id,
@@ -114,6 +116,7 @@ def _build_restaurant_model(
         "price_band": restaurant.price_band,
         "distance_km": distance_km,
         "eta_minutes": eta_minutes,
+        "matching_dishes": matching_dishes or [],
     }
     if include_description:
         return RestaurantDetail(
@@ -228,12 +231,24 @@ def search_restaurants(
         if filters.max_eta_minutes is not None and eta > filters.max_eta_minutes:
             continue
 
+        top_dishes = sorted(matching_dishes, key=lambda d: (-d.rating, d.price, d.id))[:3]
+        previews = [
+            DishPreview(
+                id=d.id,
+                name=sanitize_untrusted_text(d.name, max_len=120),
+                price=d.price,
+                spice_level=d.spice_level,
+                veg_type=d.veg_type,
+            )
+            for d in top_dishes
+        ]
         results.append(
             _build_restaurant_model(
                 rest,
                 distance_km=dist_km,
                 eta_minutes=eta,
                 include_description=include_description,
+                matching_dishes=previews,
             )
         )
 

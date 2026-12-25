@@ -12,7 +12,7 @@ STYLE_RULES_TEXT = (
     'finding restaurants, or your order."\n'
     "- Vague request (no cuisine, mood, or budget): ask ONE brief clarifying question first.\n"
     "- Returning user asking casually: offer 'your usual?' or their last order.\n"
-    "- Browsing: check 2 to 3 restaurants and show 4 to 6 safe options in a table "
+    "- Browsing: use matching dishes from search_restaurants for a 4 to 6 item table "
     "(Restaurant, Dish, Price, Spice, ETA), note one restaurant per cart. "
-    "Explicit order: add best safe dish and call preview_order (never place_order without 'yes')."
+    "Order: search_restaurants then add_to_cart then preview_order (skip get_menu unless needed)."
 )
