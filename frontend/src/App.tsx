@@ -472,6 +472,7 @@ export default function App() {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [cart, setCart] = useState<CartData | null>(null);
   const [recs, setRecs] = useState<RecommendationsData | null>(null);
+  const [loadingRecs, setLoadingRecs] = useState(false);
   const [pastSessions, setPastSessions] = useState<ChatSessionSummary[]>([]);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [loadingHistory, setLoadingHistory] = useState(false);
@@ -608,11 +609,14 @@ export default function App() {
   }, []);
 
   const refreshRecommendations = useCallback(async () => {
+    setLoadingRecs(true);
     try {
       const data = await api.getRecommendations();
       setRecs(data);
     } catch {
       setRecs(null);
+    } finally {
+      setLoadingRecs(false);
     }
   }, []);
 
@@ -1096,7 +1100,11 @@ export default function App() {
             </div>
           </div>
         ) : displayedMessages.length === 0 ? (
-          <div className="mx-auto flex w-full max-w-xl flex-1 flex-col items-center justify-start gap-7 pt-6 pb-4 sm:pt-8 md:max-w-2xl lg:gap-8 lg:pt-10 xl:max-w-3xl 2xl:max-w-4xl">
+          <div
+            className={`mx-auto flex w-full max-w-xl flex-1 flex-col items-center gap-7 pb-4 md:max-w-2xl lg:gap-8 xl:max-w-3xl 2xl:max-w-4xl ${
+              user ? "justify-start pt-6 sm:pt-8 lg:pt-10" : "justify-center pb-12"
+            }`}
+          >
             <div className="flex flex-col items-center text-center">
               <p className="genie-hero-greeting font-medium leading-tight tracking-tight text-[#a09aa1]">
                 Hi, {displayName}
@@ -1109,6 +1117,40 @@ export default function App() {
                 and allergies, and get it to your door.
               </p>
             </div>
+
+            {user && loadingRecs && !recs && (
+              <div
+                className="w-full space-y-3"
+                aria-busy="true"
+                aria-label="Loading recommendations"
+              >
+                <div className="flex items-center justify-between px-1">
+                  <div className="h-3.5 w-44 animate-pulse rounded-full bg-black/10" />
+                  <div className="h-3 w-32 animate-pulse rounded-full bg-black/8" />
+                </div>
+                <div className="grid w-full grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  {[0, 1, 2, 3, 4, 5].map((idx) => (
+                    <div
+                      key={idx}
+                      className="genie-card flex h-[126px] flex-col justify-between rounded-[20px] p-4"
+                    >
+                      <div className="space-y-2.5">
+                        <div className="flex items-center justify-between">
+                          <div className="h-4 w-20 animate-pulse rounded-full bg-black/8" />
+                          <div className="h-4 w-10 animate-pulse rounded-full bg-black/10" />
+                        </div>
+                        <div className="h-4 w-3/4 animate-pulse rounded-full bg-black/10" />
+                        <div className="h-3 w-1/2 animate-pulse rounded-full bg-black/8" />
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <div className="h-3 w-10 animate-pulse rounded-full bg-black/8" />
+                        <div className="h-3 w-10 animate-pulse rounded-full bg-black/8" />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {user && recs && recs.items.length > 0 && (
               <div className="w-full space-y-3">
