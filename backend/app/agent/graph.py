@@ -24,7 +24,7 @@ from pydantic import BaseModel, Field
 
 from app.agent.guard import PendingPreviewState, check_place_order_gate
 from app.agent.llm_router import TurnLLMTracker, invoke_with_fallback
-from app.agent.mcp_client import call_mcp_tool
+from app.agent.mcp_client import MCPSessionPool
 from app.agent.prompts import build_system_prompt
 from app.core.config import get_settings
 from app.modules.auth.models import User
@@ -305,14 +305,13 @@ async def run_genie_turn(
     test_llm = llm_factory().bind_tools(tool_specs) if llm_factory is not None else None
     llm_tracker = TurnLLMTracker()
 
+    mcp_pool = MCPSessionPool(bearer_token=bearer_token) if mcp_caller is None else None
+
     async def invoke_mcp(name: str, args: dict[str, Any]) -> dict[str, Any]:
         if mcp_caller is not None:
             return await mcp_caller(name, args)
-        return await call_mcp_tool(
-            bearer_token=bearer_token,
-            tool_name=name,
-            arguments=args,
-        )
+        assert mcp_pool is not None
+        return await mcp_pool.call_tool(name, args)
 
     # Register the new user turn against any EXISTING preview BEFORE the LLM runs.
     preview_state.register_user_turn(user_text)
@@ -443,10 +442,17 @@ async def run_genie_turn(
 
     initial_messages = [*history, ("human", user_text)]
     try:
-        final_state = await compiled.ainvoke(
-            {"messages": initial_messages, "iterations": 0},
-            config={"run_name": "genie_chat", "tags": ["twiggy-genie"]},
-        )
+        if mcp_pool is not None:
+            async with mcp_pool:
+                final_state = await compiled.ainvoke(
+                    {"messages": initial_messages, "iterations": 0},
+                    config={"run_name": "genie_chat", "tags": ["twiggy-genie"]},
+                )
+        else:
+            final_state = await compiled.ainvoke(
+                {"messages": initial_messages, "iterations": 0},
+                config={"run_name": "genie_chat", "tags": ["twiggy-genie"]},
+            )
     finally:
         if test_llm is None:
             llm_tracker.log_turn_summary()

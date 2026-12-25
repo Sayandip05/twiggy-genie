@@ -14,8 +14,10 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from app.core.database import get_session_factory
 from app.core.errors import UnauthorizedError
 from app.modules.auth import service as auth_service
+from app.modules.auth.models import User
 
 _current_user_id: ContextVar[str | None] = ContextVar("mcp_current_user_id", default=None)
+_current_user: ContextVar[User | None] = ContextVar("mcp_current_user", default=None)
 
 
 def get_authenticated_user_id() -> str:
@@ -24,6 +26,29 @@ def get_authenticated_user_id() -> str:
     if not user_id:
         raise UnauthorizedError("Missing verified user context for MCP request.")
     return user_id
+
+
+def get_authenticated_user() -> User | None:
+    """Return the detached verified User snapshot for the active MCP request, if set."""
+    return _current_user.get()
+
+
+def _snapshot_user(user: User) -> User:
+    """Copy scalar columns into a transient User so closing the auth DB session is safe."""
+    return User(
+        id=user.id,
+        email=user.email,
+        password_hash="",
+        is_eval_user=user.is_eval_user,
+        full_name=user.full_name,
+        address=user.address,
+        city=user.city,
+        lat=user.lat,
+        lng=user.lng,
+        diet=user.diet,
+        allergens=list(user.allergens or []),
+        default_budget=user.default_budget,
+    )
 
 
 def _extract_bearer(headers: list[tuple[bytes, bytes]]) -> str | None:
@@ -86,10 +111,13 @@ class MCPBearerAuthMiddleware:
                 await _send_unauthorized(send, exc.message)
                 return
             user_id = user.id
+            user_snapshot = _snapshot_user(user)
 
         # Rewrite exact "/mcp" to "/" when mounted at "/mcp" so Starlette never emits a 307.
-        token = _current_user_id.set(user_id)
+        tok_id = _current_user_id.set(user_id)
+        tok_user = _current_user.set(user_snapshot)
         try:
             await self.app(scope, receive, send)
         finally:
-            _current_user_id.reset(token)
+            _current_user.reset(tok_user)
+            _current_user_id.reset(tok_id)

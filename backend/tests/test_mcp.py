@@ -455,3 +455,41 @@ async def test_mcp_cart_edit_actions_swap_and_isolation(live_mcp_server) -> None
         )
         assert removed_closed["item_count"] == 0
         assert removed_closed["restaurant_id"] is None
+
+
+async def test_mcp_session_pool_reuses_session_and_skips_duplicate_user_fetch(
+    live_mcp_server,
+    monkeypatch,
+) -> None:
+    import asyncio
+
+    from app.agent.mcp_client import MCPSessionPool
+    from app.modules.auth import service as auth_service
+
+    base_url, _sf = live_mcp_server
+    token = _get_eval_token(base_url, diet="veg", allergens=["peanut"], city="Bengaluru")
+
+    def _fail_duplicate_fetch(*_args, **_kwargs):
+        raise AssertionError("get_user_by_id should not be called when middleware verified user")
+
+    monkeypatch.setattr(auth_service, "get_user_by_id", _fail_duplicate_fetch)
+
+    async with MCPSessionPool(bearer_token=token, mcp_url=f"{base_url}/mcp") as pool:
+        assert pool.init_count == 0
+        r1 = await pool.call_tool("search_restaurants", {"limit": 3})
+        r2 = await pool.call_tool("view_cart", {})
+        assert r1["ok"] is True
+        assert r2["ok"] is True
+        assert pool.init_count == 1
+        assert len(r1["data"]["restaurants"]) <= 3
+
+        # Prove concurrent read-only calls on the same shared MCP session work cleanly.
+        parallel = await asyncio.gather(
+            pool.call_tool("search_restaurants", {"limit": 2}),
+            pool.call_tool("search_restaurants", {"limit": 4}),
+            pool.call_tool("view_cart", {}),
+        )
+        assert all(p["ok"] is True for p in parallel)
+        assert len(parallel[0]["data"]["restaurants"]) <= 2
+        assert len(parallel[1]["data"]["restaurants"]) <= 4
+        assert pool.init_count == 1

@@ -1,6 +1,8 @@
 """Async client wrapper that lets Genie invoke Twiggy's own remote /mcp server."""
 
+import asyncio
 import json
+from contextlib import AsyncExitStack
 from typing import Any
 
 from mcp.client.session import ClientSession
@@ -32,6 +34,49 @@ def _extract_mcp_result(result: Any) -> dict[str, Any]:
     return {"ok": True, "data": {}}
 
 
+class MCPSessionPool:
+    """Lazy per-turn MCP client session: initializes once on the first tool call."""
+
+    def __init__(self, *, bearer_token: str, mcp_url: str | None = None) -> None:
+        self._url = mcp_url or get_settings().mcp_server_url
+        self._headers = {"Authorization": f"Bearer {bearer_token}"}
+        self._stack = AsyncExitStack()
+        self._session: ClientSession | None = None
+        self._init_lock = asyncio.Lock()
+        self.init_count = 0
+
+    async def __aenter__(self) -> "MCPSessionPool":
+        await self._stack.__aenter__()
+        return self
+
+    async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        self._session = None
+        await self._stack.__aexit__(exc_type, exc, tb)
+
+    async def _ensure_session(self) -> ClientSession:
+        if self._session is not None:
+            return self._session
+        async with self._init_lock:
+            if self._session is not None:
+                return self._session
+            http_client = await self._stack.enter_async_context(
+                create_mcp_http_client(headers=self._headers)
+            )
+            read, write = await self._stack.enter_async_context(
+                streamable_http_client(self._url, http_client=http_client)
+            )
+            session = await self._stack.enter_async_context(ClientSession(read, write))
+            await session.initialize()
+            self.init_count += 1
+            self._session = session
+            return session
+
+    async def call_tool(self, tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        session = await self._ensure_session()
+        result = await session.call_tool(tool_name, arguments)
+        return _extract_mcp_result(result)
+
+
 async def call_mcp_tool(
     *,
     bearer_token: str,
@@ -40,13 +85,5 @@ async def call_mcp_tool(
     mcp_url: str | None = None,
 ) -> dict[str, Any]:
     """Call one of the 8 remote MCP tools using the user's verified bearer token."""
-    url = mcp_url or get_settings().mcp_server_url
-    headers = {"Authorization": f"Bearer {bearer_token}"}
-    async with (
-        create_mcp_http_client(headers=headers) as http_client,
-        streamable_http_client(url, http_client=http_client) as (read, write),
-        ClientSession(read, write) as session,
-    ):
-        await session.initialize()
-        result = await session.call_tool(tool_name, arguments)
-        return _extract_mcp_result(result)
+    async with MCPSessionPool(bearer_token=bearer_token, mcp_url=mcp_url) as pool:
+        return await pool.call_tool(tool_name, arguments)

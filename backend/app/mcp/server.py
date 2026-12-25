@@ -16,7 +16,11 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.database import get_session_factory
 from app.core.errors import AppError
-from app.mcp.auth import MCPBearerAuthMiddleware, get_authenticated_user_id
+from app.mcp.auth import (
+    MCPBearerAuthMiddleware,
+    get_authenticated_user,
+    get_authenticated_user_id,
+)
 from app.modules.auth import service as auth_service
 from app.modules.auth.models import User
 from app.modules.cart import service as cart_service
@@ -37,11 +41,15 @@ def set_session_factory_getter(getter: Callable[[], sessionmaker[Session]]) -> N
 
 def _with_user(action: Callable[[Session, User], Any]) -> Any:
     user_id = get_authenticated_user_id()
+    cached_user = get_authenticated_user()
     session_factory = _session_factory_getter()
     with session_factory() as db:
-        user = auth_service.get_user_by_id(db, user_id)
-        if user is None:
-            raise ToolError("Authenticated user no longer exists.")
+        if cached_user is not None and cached_user.id == user_id:
+            user = cached_user
+        else:
+            user = auth_service.get_user_by_id(db, user_id)
+            if user is None:
+                raise ToolError("Authenticated user no longer exists.")
         try:
             return action(db, user)
         except AppError as exc:
