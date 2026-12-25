@@ -17,6 +17,7 @@ import {
   Sparkles,
   Square,
   Star,
+  Trash2,
   Volume2,
   X,
   XCircle,
@@ -474,6 +475,7 @@ export default function App() {
   const [pastSessions, setPastSessions] = useState<ChatSessionSummary[]>([]);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [loadingHistory, setLoadingHistory] = useState(false);
+  const [deletingSessionId, setDeletingSessionId] = useState<string | null>(null);
   const [loadingSession, setLoadingSession] = useState(false);
   const [viewingPast, setViewingPast] = useState<{
     session_id: string;
@@ -694,6 +696,24 @@ export default function App() {
     setLoadingSession(false);
     setViewingPast(null);
     setHistoryOpen(false);
+  }
+
+  async function handleDeletePastSession(targetId: string) {
+    if (deletingSessionId) return;
+    setDeletingSessionId(targetId);
+    try {
+      await api.resetChatSession(targetId);
+      setPastSessions((prev) => prev.filter((s) => s.session_id !== targetId));
+      if (viewingPast?.session_id === targetId) {
+        sessionReqIdRef.current += 1;
+        setLoadingSession(false);
+        setViewingPast(null);
+      }
+    } catch (err) {
+      setMicNote(err instanceof ApiError ? err.message : "Could not delete chat.");
+    } finally {
+      setDeletingSessionId(null);
+    }
   }
 
   async function handleOpenPastSession(targetId: string) {
@@ -1409,7 +1429,7 @@ export default function App() {
           aria-modal="true"
           aria-label="Chat history"
         >
-          <aside className="genie-card relative flex h-full w-[88vw] max-w-xs flex-col rounded-r-3xl p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] text-[#333137] sm:p-6">
+          <aside className="relative flex h-full w-[88vw] max-w-xs flex-col rounded-r-3xl border-r border-black/8 bg-white/95 p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] text-[#333137] shadow-2xl backdrop-blur-md sm:p-6">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2.5">
                 <div className="genie-squircle-sm flex h-9 w-9 items-center justify-center rounded-xl text-white">
@@ -1502,17 +1522,38 @@ export default function App() {
                 </div>
               ) : (
                 pastSessions.map((s) => (
-                  <button
+                  <div
                     key={s.session_id}
-                    type="button"
-                    onClick={() => void handleOpenPastSession(s.session_id)}
-                    className="flex w-full items-center justify-between gap-2 rounded-2xl border border-black/8 bg-white/80 px-3.5 py-2.5 text-left text-xs transition hover:bg-white"
+                    className="flex w-full items-center gap-1 rounded-2xl border border-black/8 bg-white/90 pl-3.5 pr-1.5 py-1.5 transition hover:bg-white"
                   >
-                    <span className="truncate font-medium text-[#2f2d33]">{s.title}</span>
-                    <span className="shrink-0 rounded-full bg-black/5 px-2 py-0.5 text-[10px] text-[#6d6770]">
-                      {s.order_placed ? "Ordered" : `${s.message_count} msgs`}
-                    </span>
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleOpenPastSession(s.session_id)}
+                      className="flex min-w-0 flex-1 items-center justify-between gap-2 py-1 text-left text-xs"
+                    >
+                      <span className="truncate font-medium text-[#2f2d33]">{s.title}</span>
+                      <span className="shrink-0 rounded-full bg-black/5 px-2 py-0.5 text-[10px] text-[#6d6770]">
+                        {s.order_placed ? "Ordered" : `${s.message_count} msgs`}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={deletingSessionId === s.session_id}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void handleDeletePastSession(s.session_id);
+                      }}
+                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[#8b858d] transition hover:bg-red-50 hover:text-red-600 disabled:opacity-50"
+                      aria-label={`Delete chat ${s.title}`}
+                      title="Delete chat (order stays saved)"
+                    >
+                      {deletingSessionId === s.session_id ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Trash2 className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                  </div>
                 ))
               )}
             </div>
