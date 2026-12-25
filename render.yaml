@@ -24,6 +24,10 @@ services:
         value: openai/gpt-oss-120b
       - key: LLM_FALLBACK_MODEL
         value: openai/gpt-oss-20b
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        sync: false
       - key: CLOUDFLARE_ACCOUNT_ID
         sync: false
       - key: CLOUDFLARE_API_TOKEN

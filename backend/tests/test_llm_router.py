@@ -63,6 +63,8 @@ def _make_settings(**overrides: Any) -> Settings:
         "groq_api_key": "fake-groq",
         "llm_model": "openai/gpt-oss-120b",
         "llm_fallback_model": "openai/gpt-oss-20b",
+        "gemini_api_key": "fake-gemini",
+        "gemini_model": "gemini-3.1-flash-lite",
         "cloudflare_account_id": "acct123",
         "cloudflare_api_token": "fake-cf",
         "cf_model": "@cf/zai-org/glm-4.7-flash",
@@ -75,9 +77,20 @@ def test_build_model_chain_skips_cloudflare_when_any_var_missing() -> None:
     full = build_model_chain(_make_settings())
     assert [(s.provider, s.model) for s in full] == [
         ("groq", "openai/gpt-oss-120b"),
-        ("groq", "openai/gpt-oss-20b"),
+        ("gemini", "gemini-3.1-flash-lite"),
         ("cloudflare", "@cf/zai-org/glm-4.7-flash"),
+        ("groq", "openai/gpt-oss-20b"),
     ]
+
+    no_gem = build_model_chain(_make_settings(gemini_api_key=""))
+    assert [(s.provider, s.model) for s in no_gem] == [
+        ("groq", "openai/gpt-oss-120b"),
+        ("cloudflare", "@cf/zai-org/glm-4.7-flash"),
+        ("groq", "openai/gpt-oss-20b"),
+    ]
+
+    no_gem_model = build_model_chain(_make_settings(gemini_model=""))
+    assert all(s.provider != "gemini" for s in no_gem_model)
 
     no_acct = build_model_chain(_make_settings(cloudflare_account_id=""))
     assert all(s.provider != "cloudflare" for s in no_acct)
@@ -87,6 +100,60 @@ def test_build_model_chain_skips_cloudflare_when_any_var_missing() -> None:
 
     no_model = build_model_chain(_make_settings(cf_model=""))
     assert all(s.provider != "cloudflare" for s in no_model)
+
+
+@pytest.mark.asyncio
+async def test_gemini_preserves_thought_signature_and_cloudflare_omits_it() -> None:
+    seen_bodies: list[tuple[str, dict[str, Any]]] = []
+    sig = {"google": {"thought_signature": "sig-abc-123"}}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_bodies.append((str(request.url), json.loads(request.content.decode("utf-8"))))
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {
+                            "role": "assistant",
+                            "content": "",
+                            "tool_calls": [
+                                {
+                                    "id": "call_gem_1",
+                                    "type": "function",
+                                    "extra_content": sig,
+                                    "function": {
+                                        "name": "search_restaurants",
+                                        "arguments": json.dumps({"query": "biryani"}),
+                                    },
+                                }
+                            ],
+                        }
+                    }
+                ]
+            },
+        )
+
+    cfg = _make_settings(groq_api_key="")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        msg1 = await invoke_with_fallback(
+            messages=[HumanMessage(content="veg biryani")],
+            tool_specs=agent_graph.build_tool_specs(),
+            settings=cfg,
+            cf_http_client=client,
+        )
+
+    assert msg1.additional_kwargs["tool_call_extras"]["call_gem_1"] == sig
+
+    gem_msgs = _messages_to_openai(
+        [HumanMessage(content="veg biryani"), msg1], include_tool_extras=True
+    )
+    assert gem_msgs[1]["tool_calls"][0]["extra_content"] == sig
+
+    cf_msgs = _messages_to_openai(
+        [HumanMessage(content="veg biryani"), msg1], include_tool_extras=False
+    )
+    assert "extra_content" not in cf_msgs[1]["tool_calls"][0]
 
 
 @pytest.mark.asyncio
@@ -381,7 +448,7 @@ async def test_cloudflare_http_strips_reasoning_and_parses_tool_calls() -> None:
             },
         )
 
-    cfg = _make_settings(groq_api_key="")
+    cfg = _make_settings(groq_api_key="", gemini_api_key="")
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         msg = await invoke_with_fallback(
             messages=[
@@ -497,7 +564,7 @@ async def test_place_order_from_cloudflare_model_still_blocked_by_guard(
 
     async def patched_invoke(**kwargs: Any) -> AIMessage:
         async with httpx.AsyncClient(transport=httpx.MockTransport(cf_handler)) as client:
-            kwargs["settings"] = _make_settings(groq_api_key="")
+            kwargs["settings"] = _make_settings(groq_api_key="", gemini_api_key="")
             kwargs["cf_http_client"] = client
             return await orig_invoke(**kwargs)
 

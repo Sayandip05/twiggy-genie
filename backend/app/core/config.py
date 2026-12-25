@@ -51,11 +51,13 @@ class Settings(BaseSettings):
     # MCP server
     mcp_server_url: str = "http://localhost:8000/mcp"
 
-    # LLM (Groq main -> Groq fallback -> Cloudflare Workers AI)
+    # LLM (Groq 120b -> Gemini 3.1 Flash Lite -> Cloudflare -> Groq 20b)
     llm_provider: str = "groq"
     llm_model: str = "openai/gpt-oss-120b"
     llm_fallback_model: str = "openai/gpt-oss-20b"
     groq_api_key: str = ""
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-3.1-flash-lite"
     cloudflare_account_id: str = ""
     cloudflare_api_token: str = ""
     cf_model: str = "@cf/zai-org/glm-4.7-flash"
@@ -78,6 +80,14 @@ class Settings(BaseSettings):
             for origin in self.cors_origins.split(",")
             if (cleaned := origin.strip().rstrip("/"))
         ]
+
+    @property
+    def gemini_configured(self) -> bool:
+        return bool(self.gemini_api_key.strip() and self.gemini_model.strip())
+
+    @property
+    def gemini_base_url(self) -> str:
+        return "https://generativelanguage.googleapis.com/v1beta/openai"
 
     @property
     def cloudflare_configured(self) -> bool:

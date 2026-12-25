@@ -1,7 +1,7 @@
 """Explicit multi-model LLM router with cooldowns, retries, and reasoning stripping.
 
 Chain per LLM call:
-    Groq main -> Groq fallback -> Cloudflare Workers AI (OpenAI-compatible REST).
+    Groq main -> Gemini -> Cloudflare Workers AI -> Groq fallback.
 
 Every client uses max_retries=0 so all retry, backoff, and cooldown decisions live
 strictly in this module. Never logs secrets, tokens, or Authorization headers.
@@ -39,6 +39,7 @@ TRANSIENT_RETRY_DELAY_SECONDS = 0.5
 ALL_429_MAX_WAIT_SECONDS = 4.0
 MAX_TURN_WAIT_SECONDS = 10.0
 CF_REQUEST_TIMEOUT_SECONDS = 30.0
+GEMINI_REQUEST_TIMEOUT_SECONDS = 20.0
 GROQ_REQUEST_TIMEOUT_SECONDS = 25.0
 
 _THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.IGNORECASE | re.DOTALL)
@@ -121,19 +122,21 @@ class TurnLLMTracker:
 
 
 def build_model_chain(settings: Settings | None = None) -> list[ModelSpec]:
-    """Return ordered chain: Groq main -> Groq fallback -> Cloudflare (when configured)."""
+    """Return ordered chain: Groq main -> Gemini -> Cloudflare -> Groq fallback."""
     cfg = settings or get_settings()
     chain: list[ModelSpec] = []
-    if cfg.groq_api_key.strip():
-        if cfg.llm_model.strip():
-            chain.append(ModelSpec(provider="groq", model=cfg.llm_model.strip()))
-        if (
-            cfg.llm_fallback_model.strip()
-            and cfg.llm_fallback_model.strip() != cfg.llm_model.strip()
-        ):
-            chain.append(ModelSpec(provider="groq", model=cfg.llm_fallback_model.strip()))
+    if cfg.groq_api_key.strip() and cfg.llm_model.strip():
+        chain.append(ModelSpec(provider="groq", model=cfg.llm_model.strip()))
+    if cfg.gemini_configured:
+        chain.append(ModelSpec(provider="gemini", model=cfg.gemini_model.strip()))
     if cfg.cloudflare_configured:
         chain.append(ModelSpec(provider="cloudflare", model=cfg.cf_model.strip()))
+    if (
+        cfg.groq_api_key.strip()
+        and cfg.llm_fallback_model.strip()
+        and cfg.llm_fallback_model.strip() != cfg.llm_model.strip()
+    ):
+        chain.append(ModelSpec(provider="groq", model=cfg.llm_fallback_model.strip()))
     return chain
 
 
@@ -221,7 +224,11 @@ def _classify_error(exc: Exception) -> tuple[str, int | None, float | None]:
     return "other", status, None
 
 
-def _messages_to_openai(messages: list[BaseMessage]) -> list[dict[str, Any]]:
+def _messages_to_openai(
+    messages: list[BaseMessage],
+    *,
+    include_tool_extras: bool = False,
+) -> list[dict[str, Any]]:
     """Convert LangChain message list to OpenAI Chat Completions JSON format."""
     out: list[dict[str, Any]] = []
     for msg in messages:
@@ -233,20 +240,31 @@ def _messages_to_openai(messages: list[BaseMessage]) -> list[dict[str, Any]]:
             entry: dict[str, Any] = {"role": "assistant"}
             cleaned = strip_reasoning_text(str(msg.content)) if msg.content else ""
             raw_tcs = getattr(msg, "tool_calls", None) or []
+            extras_map = (getattr(msg, "additional_kwargs", None) or {}).get("tool_call_extras")
             if raw_tcs:
                 entry["content"] = cleaned or None
-                entry["tool_calls"] = [
-                    {
-                        "id": str(tc.get("id") or f"call_{uuid.uuid4().hex[:12]}"),
+                serialized_tcs: list[dict[str, Any]] = []
+                for tc in raw_tcs:
+                    if not isinstance(tc, dict) or not tc.get("name"):
+                        continue
+                    call_id = str(tc.get("id") or f"call_{uuid.uuid4().hex[:12]}")
+                    tc_entry: dict[str, Any] = {
+                        "id": call_id,
                         "type": "function",
                         "function": {
                             "name": str(tc["name"]),
                             "arguments": json.dumps(tc.get("args") or {}),
                         },
                     }
-                    for tc in raw_tcs
-                    if isinstance(tc, dict) and tc.get("name")
-                ]
+                    # Preserve Gemini thought_signature metadata when talking back to Gemini.
+                    if (
+                        include_tool_extras
+                        and isinstance(extras_map, dict)
+                        and call_id in extras_map
+                    ):
+                        tc_entry["extra_content"] = extras_map[call_id]
+                    serialized_tcs.append(tc_entry)
+                entry["tool_calls"] = serialized_tcs
             else:
                 entry["content"] = cleaned
             out.append(entry)
@@ -299,14 +317,17 @@ def _tools_to_openai(tool_specs: list[StructuredTool]) -> list[dict[str, Any]]:
     return tools
 
 
-def _parse_and_validate_tool_calls(raw_tool_calls: Any) -> list[dict[str, Any]]:
-    """Validate and normalize tool calls from OpenAI/Cloudflare JSON."""
+def _parse_and_validate_tool_calls(
+    raw_tool_calls: Any,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Validate and normalize tool calls and preserve provider extra_content by call id."""
     if not raw_tool_calls:
-        return []
+        return [], {}
     if not isinstance(raw_tool_calls, list):
         raise _MalformedResponseError("tool_calls is not a list")
 
     parsed: list[dict[str, Any]] = []
+    extras: dict[str, Any] = {}
     for idx, tc in enumerate(raw_tool_calls):
         if not isinstance(tc, dict):
             raise _MalformedResponseError("tool_call entry is not an object")
@@ -337,18 +358,20 @@ def _parse_and_validate_tool_calls(raw_tool_calls: Any) -> list[dict[str, Any]]:
 
         call_id = str(tc.get("id") or f"call_{uuid.uuid4().hex[:8]}_{idx}")
         parsed.append({"id": call_id, "name": name.strip(), "args": args})
-    return parsed
+        if tc.get("extra_content") is not None:
+            extras[call_id] = tc["extra_content"]
+    return parsed, extras
 
 
-def _parse_cloudflare_payload(payload: dict[str, Any]) -> AIMessage:
-    """Convert an OpenAI-compatible Cloudflare chat completion payload to AIMessage."""
+def _parse_openai_payload(payload: dict[str, Any], *, provider_label: str) -> AIMessage:
+    """Convert an OpenAI-compatible chat completion payload (Gemini/Cloudflare) to AIMessage."""
     choices = payload.get("choices")
     if not isinstance(choices, list) or not choices:
-        raise _MalformedResponseError("Cloudflare response missing choices")
+        raise _MalformedResponseError(f"{provider_label} response missing choices")
 
     msg = choices[0].get("message")
     if not isinstance(msg, dict):
-        raise _MalformedResponseError("Cloudflare response missing message")
+        raise _MalformedResponseError(f"{provider_label} response missing message")
 
     # Never pass reasoning_content / reasoning / <think> text to users.
     raw_content = msg.get("content")
@@ -360,12 +383,20 @@ def _parse_cloudflare_payload(payload: dict[str, Any]) -> AIMessage:
 
     raw_tool_calls = msg.get("tool_calls")
     # Check for invalid tool_calls cleanly; never treat reasoning as final output.
-    tool_calls = _parse_and_validate_tool_calls(raw_tool_calls)
+    tool_calls, extras = _parse_and_validate_tool_calls(raw_tool_calls)
 
     if not tool_calls and not content:
-        raise _MalformedResponseError("Cloudflare response was empty")
+        raise _MalformedResponseError(f"{provider_label} response was empty")
 
-    return AIMessage(content=content, tool_calls=tool_calls)
+    additional_kwargs: dict[str, Any] = {}
+    if extras:
+        additional_kwargs["tool_call_extras"] = extras
+    return AIMessage(content=content, tool_calls=tool_calls, additional_kwargs=additional_kwargs)
+
+
+def _parse_cloudflare_payload(payload: dict[str, Any]) -> AIMessage:
+    """Convert an OpenAI-compatible Cloudflare chat completion payload to AIMessage."""
+    return _parse_openai_payload(payload, provider_label="Cloudflare")
 
 
 def _validate_ai_message(response: Any) -> AIMessage:
@@ -412,6 +443,7 @@ def _validate_ai_message(response: Any) -> AIMessage:
         content=cleaned_content,
         tool_calls=normalized_tcs,
         id=getattr(response, "id", None),
+        additional_kwargs=dict(getattr(response, "additional_kwargs", None) or {}),
         response_metadata=dict(getattr(response, "response_metadata", None) or {}),
     )
 
@@ -433,6 +465,36 @@ async def _default_invoke_groq(
     return _validate_ai_message(resp)
 
 
+async def _default_invoke_gemini(
+    spec: ModelSpec,
+    messages: list[BaseMessage],
+    tool_specs: list[StructuredTool],
+    settings: Settings,
+    http_client: httpx.AsyncClient | None = None,
+) -> AIMessage:
+    url = f"{settings.gemini_base_url}/chat/completions"
+    headers = {
+        "Authorization": f"Bearer {settings.gemini_api_key.strip()}",
+        "Content-Type": "application/json",
+    }
+    body: dict[str, Any] = {
+        "model": spec.model,
+        "messages": _messages_to_openai(messages, include_tool_extras=True),
+        "tools": _tools_to_openai(tool_specs),
+        "tool_choice": "auto",
+        "temperature": 0.1,
+    }
+    if http_client is not None:
+        resp = await http_client.post(url, headers=headers, json=body)
+        resp.raise_for_status()
+        return _parse_openai_payload(resp.json(), provider_label="Gemini")
+
+    async with httpx.AsyncClient(timeout=GEMINI_REQUEST_TIMEOUT_SECONDS) as client:
+        resp = await client.post(url, headers=headers, json=body)
+        resp.raise_for_status()
+        return _parse_openai_payload(resp.json(), provider_label="Gemini")
+
+
 async def _default_invoke_cloudflare(
     spec: ModelSpec,
     messages: list[BaseMessage],
@@ -447,7 +509,7 @@ async def _default_invoke_cloudflare(
     }
     body: dict[str, Any] = {
         "model": spec.model,
-        "messages": _messages_to_openai(messages),
+        "messages": _messages_to_openai(messages, include_tool_extras=False),
         "tools": _tools_to_openai(tool_specs),
         "tool_choice": "auto",
         "temperature": 0.1,
@@ -500,6 +562,10 @@ async def invoke_with_fallback(
             return _validate_ai_message(raw)
         if spec.provider == "groq":
             return await _default_invoke_groq(spec, messages, tool_specs, cfg)
+        if spec.provider == "gemini":
+            return await _default_invoke_gemini(
+                spec, messages, tool_specs, cfg, http_client=cf_http_client
+            )
         return await _default_invoke_cloudflare(
             spec, messages, tool_specs, cfg, http_client=cf_http_client
         )
