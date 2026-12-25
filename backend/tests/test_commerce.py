@@ -719,3 +719,40 @@ def test_search_restaurants_returns_up_to_3_safe_matching_dishes(env) -> None:
                 db_dish = db.get(Dish, d["id"])
                 assert db_dish is not None
                 assert "peanut" not in (db_dish.allergens or [])
+
+
+def test_search_restaurants_handles_spelling_aliases_and_typos(env) -> None:
+    client, _sf = env
+    headers = _eval_headers(client, diet="veg", allergens=["peanut"])
+
+    # Common Indian spelling variant: "biriyani" -> "biryani"
+    exact_res = client.get(
+        "/api/restaurants",
+        params={"city": "Mumbai", "query": "biryani", "limit": 5},
+        headers=headers,
+    )
+    alias_res = client.get(
+        "/api/restaurants",
+        params={"city": "Mumbai", "query": "biriyani", "limit": 5},
+        headers=headers,
+    )
+    assert exact_res.status_code == 200
+    assert alias_res.status_code == 200
+    exact_rows = exact_res.json()
+    alias_rows = alias_res.json()
+    assert len(exact_rows) > 0
+    assert [r["id"] for r in alias_rows] == [r["id"] for r in exact_rows]
+    assert "biryani" in alias_rows[0]["matching_dishes"][0]["name"].lower()
+
+    # Fuzzy typo fallback: "masla dosa" -> "masala dosa"
+    typo_res = client.get(
+        "/api/restaurants", params={"query": "masla dosa", "limit": 5}, headers=headers
+    )
+    assert typo_res.status_code == 200
+    typo_rows = typo_res.json()
+    dosa_exact = client.get(
+        "/api/restaurants", params={"query": "masala dosa", "limit": 5}, headers=headers
+    ).json()
+    assert len(dosa_exact) > 0
+    assert len(typo_rows) > 0
+    assert any("dosa" in d["name"].lower() for r in typo_rows for d in r["matching_dishes"])

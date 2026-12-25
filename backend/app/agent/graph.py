@@ -483,11 +483,28 @@ async def run_genie_turn(
             llm_tracker.log_turn_summary()
 
     updated_messages: list[BaseMessage] = final_state["messages"]
+    # Only extract replies emitted AFTER the latest HumanMessage so we never replay old turns.
+    last_human_idx = next(
+        (
+            i
+            for i in range(len(updated_messages) - 1, -1, -1)
+            if isinstance(updated_messages[i], HumanMessage)
+        ),
+        -1,
+    )
+    turn_messages = (
+        updated_messages[last_human_idx + 1 :] if last_human_idx >= 0 else updated_messages
+    )
     final_text = ""
-    for msg in reversed(updated_messages):
+    for msg in reversed(turn_messages):
         if isinstance(msg, AIMessage) and msg.content:
             final_text = msg.content if isinstance(msg.content, str) else str(msg.content)
             break
+    if not final_text:
+        final_text = (
+            "I checked several options but could not finish that search. "
+            "Could you try a slightly different dish name or budget?"
+        )
 
     # Cap history length at a clean HumanMessage boundary so Groq never sees orphan tool results.
     trimmed = trim_history_safely(updated_messages, max_messages=24)

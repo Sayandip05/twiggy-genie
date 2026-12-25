@@ -474,3 +474,41 @@ async def test_parallel_read_only_tools_keep_order_and_writes_stay_sequential() 
         ev == "tool_end" and d.get("name") == "place_order" and d.get("ok") is False
         for ev, d in emitted
     )
+
+
+@pytest.mark.asyncio
+async def test_max_iterations_never_replays_previous_turn_reply() -> None:
+    class _LoopingToolLLM:
+        def bind_tools(self, _specs):
+            return self
+
+        async def ainvoke(self, _msgs):
+            return AIMessage(
+                content="",
+                tool_calls=[
+                    {"id": "loop1", "name": "search_restaurants", "args": {"query": "xyz"}}
+                ],
+            )
+
+    async def fake_mcp(_name: str, _args: dict):
+        return {"ok": True, "data": {"count": 0, "restaurants": []}}
+
+    async def emit(_ev: str, _data: dict) -> None:
+        return None
+
+    history = [
+        HumanMessage(content="indian"),
+        AIMessage(content="Desi Kitchen 74 - Mysore Masala Dosa"),
+    ]
+    _msgs, reply = await run_genie_turn(
+        user=_dummy_user(),
+        bearer_token="tok",
+        history=history,
+        user_text="no not this something like biriyani",
+        preview_state=PendingPreviewState(),
+        emit=emit,
+        llm_factory=lambda: _LoopingToolLLM(),
+        mcp_caller=fake_mcp,
+    )
+    assert "Mysore Masala Dosa" not in reply
+    assert "could not finish" in reply.lower()

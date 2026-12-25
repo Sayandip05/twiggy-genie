@@ -14,5 +14,6 @@ STYLE_RULES_TEXT = (
     "- Returning user asking casually: offer 'your usual?' or their last order.\n"
     "- Browsing: use matching dishes from search_restaurants for a 4 to 6 item table "
     "(Restaurant, Dish, Price, Spice, ETA), note one restaurant per cart. "
+    "On 'no' or new dish: search fresh with new words. "
     "Order: search_restaurants then add_to_cart then preview_order (skip get_menu unless needed)."
 )
