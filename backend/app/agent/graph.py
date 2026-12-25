@@ -5,6 +5,7 @@ the graph's tools node via check_place_order_gate). LangSmith tracing activates
 automatically when LANGSMITH_TRACING=true and LANGSMITH_API_KEY is configured.
 """
 
+import asyncio
 import json
 import os
 from collections.abc import Awaitable, Callable
@@ -30,6 +31,7 @@ from app.core.config import get_settings
 from app.modules.auth.models import User
 
 MAX_TOOL_ITERATIONS = 8
+READ_ONLY_TOOLS = frozenset({"search_restaurants", "get_menu", "view_cart", "track_order"})
 
 # Tool input schemas matching the MCP server contract.
 
@@ -341,16 +343,81 @@ async def run_genie_turn(
             response = AIMessage(content=str(response))
         return {"messages": [response], "iterations": state["iterations"] + 1}
 
+    async def _finalize_tool_result(
+        name: str,
+        call_id: str,
+        result: dict[str, Any],
+    ) -> ToolMessage:
+        if result.get("ok"):
+            data = result.get("data") or {}
+            if name == "add_to_cart":
+                preview_state.clear()
+                await emit("cart_updated", {"cart": data})
+            elif name == "view_cart":
+                await emit("cart_updated", {"cart": data})
+            elif name == "preview_order":
+                preview_state.record_new_preview(
+                    confirmation_id=data["confirmation_id"],
+                    total_inr=int(data["total_inr"]),
+                    requires_extra_confirmation=bool(data.get("requires_extra_confirmation")),
+                )
+                await emit("preview", {"preview": data})
+            elif name == "place_order":
+                preview_state.clear()
+                await emit("order", {"order": data})
+                await emit("cart_updated", {"cart": None})
+            elif name in {"track_order", "cancel_order"}:
+                await emit("order", {"order": data})
+
+        await emit(
+            "tool_end",
+            {
+                "name": name,
+                "ok": bool(result.get("ok")),
+                "summary": _summarize_tool_result(name, result),
+            },
+        )
+        return ToolMessage(
+            content=json.dumps(_compact_tool_payload_for_llm(name, result)),
+            tool_call_id=call_id,
+            name=name,
+        )
+
+    async def _safe_invoke(name: str, args: dict[str, Any]) -> dict[str, Any]:
+        try:
+            return await invoke_mcp(name, args)
+        except Exception as exc:
+            return {"ok": False, "error": f"Tool execution error: {exc}"}
+
     async def tools_node(state: GenieGraphState) -> dict[str, Any]:
         last = state["messages"][-1]
         tool_calls = getattr(last, "tool_calls", None) or []
-        tool_messages: list[ToolMessage] = []
+        ordered_messages: list[ToolMessage | None] = [None] * len(tool_calls)
 
-        for tc in tool_calls:
+        read_only_entries: list[tuple[int, str, dict[str, Any], str]] = []
+        write_entries: list[tuple[int, str, dict[str, Any], str]] = []
+        for idx, tc in enumerate(tool_calls):
             name = tc["name"]
             args = dict(tc.get("args") or {})
             call_id = tc.get("id") or name
+            entry = (idx, name, args, call_id)
+            if name in READ_ONLY_TOOLS:
+                read_only_entries.append(entry)
+            else:
+                write_entries.append(entry)
 
+        # Run independent read-only calls concurrently, preserving original order.
+        if read_only_entries:
+            for _idx, name, args, _call_id in read_only_entries:
+                await emit("tool_start", {"name": name, "args": args})
+            results = await asyncio.gather(
+                *(_safe_invoke(name, args) for _idx, name, args, _call_id in read_only_entries)
+            )
+            for (idx, name, _args, call_id), result in zip(read_only_entries, results, strict=True):
+                ordered_messages[idx] = await _finalize_tool_result(name, call_id, result)
+
+        # Execute mutating / order tools strictly one at a time in original order.
+        for idx, name, args, call_id in write_entries:
             await emit("tool_start", {"name": name, "args": args})
 
             # Block place_order unless the user explicitly approved the latest preview.
@@ -369,61 +436,19 @@ async def run_genie_turn(
                             "summary": "Blocked: waiting for user confirmation",
                         },
                     )
-                    tool_messages.append(
-                        ToolMessage(
-                            content=json.dumps(blocked),
-                            tool_call_id=call_id,
-                            name=name,
-                        )
+                    ordered_messages[idx] = ToolMessage(
+                        content=json.dumps(blocked),
+                        tool_call_id=call_id,
+                        name=name,
                     )
                     continue
                 # Derive extra_confirmation from verified user turns, not the LLM argument.
                 args["extra_confirmation"] = gate.effective_extra_confirmation
 
-            try:
-                result = await invoke_mcp(name, args)
-            except Exception as exc:
-                result = {"ok": False, "error": f"Tool execution error: {exc}"}
+            result = await _safe_invoke(name, args)
+            ordered_messages[idx] = await _finalize_tool_result(name, call_id, result)
 
-            # Sync local preview state with tool results.
-            if result.get("ok"):
-                data = result.get("data") or {}
-                if name == "add_to_cart":
-                    preview_state.clear()
-                    await emit("cart_updated", {"cart": data})
-                elif name == "view_cart":
-                    await emit("cart_updated", {"cart": data})
-                elif name == "preview_order":
-                    preview_state.record_new_preview(
-                        confirmation_id=data["confirmation_id"],
-                        total_inr=int(data["total_inr"]),
-                        requires_extra_confirmation=bool(data.get("requires_extra_confirmation")),
-                    )
-                    await emit("preview", {"preview": data})
-                elif name == "place_order":
-                    preview_state.clear()
-                    await emit("order", {"order": data})
-                    await emit("cart_updated", {"cart": None})
-                elif name in {"track_order", "cancel_order"}:
-                    await emit("order", {"order": data})
-
-            await emit(
-                "tool_end",
-                {
-                    "name": name,
-                    "ok": bool(result.get("ok")),
-                    "summary": _summarize_tool_result(name, result),
-                },
-            )
-            tool_messages.append(
-                ToolMessage(
-                    content=json.dumps(_compact_tool_payload_for_llm(name, result)),
-                    tool_call_id=call_id,
-                    name=name,
-                )
-            )
-
-        return {"messages": tool_messages}
+        return {"messages": [m for m in ordered_messages if m is not None]}
 
     def route_after_agent(state: GenieGraphState) -> str:
         last = state["messages"][-1]

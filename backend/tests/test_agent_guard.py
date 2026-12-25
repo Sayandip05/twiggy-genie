@@ -384,3 +384,93 @@ def test_db_chat_history_survives_restart_and_blocks_post_with_409(tmp_path) -> 
     finally:
         app.dependency_overrides.clear()
         engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_parallel_read_only_tools_keep_order_and_writes_stay_sequential() -> None:
+    import asyncio
+
+    active_reads = 0
+    max_active_reads = 0
+    active_writes = 0
+    max_active_writes = 0
+    write_order: list[str] = []
+    round_num = 0
+    captured_tool_msg_ids: list[str] = []
+
+    class _FakeLLM:
+        def bind_tools(self, _specs):
+            return self
+
+        async def ainvoke(self, msgs):
+            nonlocal round_num
+            round_num += 1
+            if round_num == 1:
+                return AIMessage(
+                    content="",
+                    tool_calls=[
+                        {"id": "c1", "name": "search_restaurants", "args": {"limit": 2}},
+                        {"id": "c2", "name": "add_to_cart", "args": {"dish_id": "D1"}},
+                        {"id": "c3", "name": "get_menu", "args": {"restaurant_id": "R1"}},
+                        {"id": "c4", "name": "preview_order", "args": {}},
+                        {"id": "c5", "name": "view_cart", "args": {}},
+                        {"id": "c6", "name": "place_order", "args": {"confirmation_id": "conf-1"}},
+                    ],
+                )
+            for m in msgs:
+                if isinstance(m, ToolMessage):
+                    captured_tool_msg_ids.append(m.tool_call_id)
+            return AIMessage(content="Done checking options.")
+
+    async def fake_mcp(name: str, args: dict):
+        nonlocal active_reads, max_active_reads, active_writes, max_active_writes
+        if name in {"search_restaurants", "get_menu", "view_cart", "track_order"}:
+            active_reads += 1
+            max_active_reads = max(max_active_reads, active_reads)
+            await asyncio.sleep(0.05)
+            active_reads -= 1
+            if name == "search_restaurants":
+                return {"ok": True, "data": {"count": 0, "restaurants": []}}
+            if name == "get_menu":
+                return {
+                    "ok": True,
+                    "data": {"restaurant": {"id": "R1", "name": "R1"}, "dishes": []},
+                }
+            return {"ok": True, "data": {"item_count": 0, "total_inr": 0}}
+        active_writes += 1
+        max_active_writes = max(max_active_writes, active_writes)
+        write_order.append(name)
+        await asyncio.sleep(0.02)
+        active_writes -= 1
+        if name == "preview_order":
+            return {
+                "ok": True,
+                "data": {"confirmation_id": "conf-1", "total_inr": 250, "eta_minutes": 25},
+            }
+        return {"ok": True, "data": {"item_count": 1, "total_inr": 250}}
+
+    emitted: list[tuple[str, dict]] = []
+
+    async def emit(ev: str, data: dict) -> None:
+        emitted.append((ev, data))
+
+    _msgs, reply = await run_genie_turn(
+        user=_dummy_user(),
+        bearer_token="tok",
+        history=[],
+        user_text="show options and preview",
+        preview_state=PendingPreviewState(),
+        emit=emit,
+        llm_factory=lambda: _FakeLLM(),
+        mcp_caller=fake_mcp,
+    )
+
+    assert reply == "Done checking options."
+    assert max_active_reads >= 2
+    assert max_active_writes == 1
+    assert write_order == ["add_to_cart", "preview_order"]  # place_order blocked by guard!
+    assert captured_tool_msg_ids == ["c1", "c2", "c3", "c4", "c5", "c6"]
+    assert any(
+        ev == "tool_end" and d.get("name") == "place_order" and d.get("ok") is False
+        for ev, d in emitted
+    )
