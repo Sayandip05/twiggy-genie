@@ -493,3 +493,29 @@ async def test_mcp_session_pool_reuses_session_and_skips_duplicate_user_fetch(
         assert len(parallel[0]["data"]["restaurants"]) <= 2
         assert len(parallel[1]["data"]["restaurants"]) <= 4
         assert pool.init_count == 1
+
+
+async def test_mcp_session_pool_cold_gather_exits_cleanly(live_mcp_server) -> None:
+    """First calls happening inside asyncio.gather must not hit anyio cancel-scope errors."""
+    import asyncio
+
+    from app.agent.mcp_client import MCPSessionPool
+
+    base_url, _sf = live_mcp_server
+    token = _get_eval_token(base_url, diet="veg", allergens=["peanut"], city="Bengaluru")
+
+    # Zero-tool pool does not spawn/initialize anything.
+    async with MCPSessionPool(bearer_token=token, mcp_url=f"{base_url}/mcp") as empty_pool:
+        assert empty_pool.init_count == 0
+
+    # Cold concurrent calls: no prior warmup in the parent task.
+    async with MCPSessionPool(bearer_token=token, mcp_url=f"{base_url}/mcp") as pool:
+        results = await asyncio.gather(
+            pool.call_tool("search_restaurants", {"limit": 2}),
+            pool.call_tool("search_restaurants", {"limit": 3}),
+            pool.call_tool("view_cart", {}),
+        )
+        assert all(r["ok"] is True for r in results)
+        assert len(results[0]["data"]["restaurants"]) <= 2
+        assert len(results[1]["data"]["restaurants"]) <= 3
+        assert pool.init_count == 1
