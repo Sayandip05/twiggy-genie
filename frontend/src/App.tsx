@@ -65,13 +65,57 @@ function stripMarkdownForSpeech(text: string): string {
     .replace(/^\s*\*\s+/gm, "");
 }
 
-function renderFormattedText(text: string): ReactNode[] {
+const ORDER_UUID_RE_SRC =
+  "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+const SHORT_ORDER_ID_RE_SRC = "Order #[0-9a-f]{6,}";
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function collectBoldTerms(messages: ChatMessage[]): string[] {
+  const seen = new Set<string>();
+  for (const m of messages) {
+    if (m.preview) {
+      if (m.preview.restaurant_name?.trim()) seen.add(m.preview.restaurant_name.trim());
+      for (const item of m.preview.items || []) {
+        if (item.name?.trim()) seen.add(item.name.trim());
+      }
+    }
+    if (m.order) {
+      if (m.order.id?.trim()) seen.add(m.order.id.trim());
+      for (const item of m.order.items || []) {
+        if (item.dish_name?.trim()) seen.add(item.dish_name.trim());
+      }
+    }
+  }
+  return [...seen].sort((a, b) => b.length - a.length);
+}
+
+function highlightEntities(text: string, terms: string[], keyPrefix: string): ReactNode[] {
+  const parts = [ORDER_UUID_RE_SRC, SHORT_ORDER_ID_RE_SRC, ...terms.map(escapeRegExp)];
+  const re = new RegExp(`(${parts.join("|")})`, "gi");
+  const segments = text.split(re);
+  if (segments.length === 1) return [text];
+  return segments.map((seg, i) => {
+    if (i % 2 === 1) {
+      return (
+        <strong key={`${keyPrefix}-h-${i}`} className="font-semibold text-[#111111]">
+          {seg}
+        </strong>
+      );
+    }
+    return seg;
+  });
+}
+
+function renderFormattedText(text: string, boldTerms: string[] = []): ReactNode[] {
   const normalized = text.replace(/^(\s*)\*\s+/gm, "$1• ");
   const parts = normalized.split(/(\*\*[^*\n]+\*\*|\*[^*\n]+\*|`[^`\n]+`)/g);
   return parts.map((part, idx) => {
     if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
       return (
-        <strong key={idx} className="font-semibold text-[#2d2b30]">
+        <strong key={idx} className="font-semibold text-[#111111]">
           {part.slice(2, -2)}
         </strong>
       );
@@ -79,18 +123,18 @@ function renderFormattedText(text: string): ReactNode[] {
     if (part.startsWith("*") && part.endsWith("*") && part.length > 2) {
       return (
         <em key={idx} className="italic">
-          {part.slice(1, -1)}
+          {highlightEntities(part.slice(1, -1), boldTerms, `e-${idx}`)}
         </em>
       );
     }
     if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
       return (
-        <code key={idx} className="rounded bg-black/5 px-1 font-mono text-[0.9em]">
+        <code key={idx} className="rounded bg-black/5 px-1 font-mono text-[0.9em] text-[#111111]">
           {part.slice(1, -1)}
         </code>
       );
     }
-    return part;
+    return <span key={idx}>{highlightEntities(part, boldTerms, `p-${idx}`)}</span>;
   });
 }
 
@@ -103,7 +147,7 @@ function splitTableRow(line: string): string[] {
   return trimmed.split("|").map((cell) => cell.trim());
 }
 
-function renderMessageContent(text: string): ReactNode {
+function renderMessageContent(text: string, boldTerms: string[] = []): ReactNode {
   const lines = text.replace(/\r\n/g, "\n").split("\n");
   const blocks: ReactNode[] = [];
   let textBuf: string[] = [];
@@ -115,7 +159,7 @@ function renderMessageContent(text: string): ReactNode {
     if (joined) {
       blocks.push(
         <p key={key} className="whitespace-pre-wrap">
-          {renderFormattedText(joined)}
+          {renderFormattedText(joined, boldTerms)}
         </p>,
       );
     }
@@ -149,7 +193,7 @@ function renderMessageContent(text: string): ReactNode {
                     key={hIdx}
                     className="whitespace-nowrap border-b border-black/10 px-3 py-2 font-semibold"
                   >
-                    {renderFormattedText(h)}
+                    {renderFormattedText(h, boldTerms)}
                   </th>
                 ))}
               </tr>
@@ -159,7 +203,7 @@ function renderMessageContent(text: string): ReactNode {
                 <tr key={rIdx} className="hover:bg-black/[0.02]">
                   {headers.map((_, cIdx) => (
                     <td key={cIdx} className="px-3 py-2 text-[#353339]">
-                      {renderFormattedText(row[cIdx] ?? "")}
+                      {renderFormattedText(row[cIdx] ?? "", boldTerms)}
                     </td>
                   ))}
                 </tr>
@@ -1112,7 +1156,9 @@ export default function App() {
         ) : (
           <div className="mx-auto w-full max-w-2xl flex-1 py-4 lg:max-w-3xl xl:max-w-4xl">
             <div className="space-y-4 pb-4">
-              {displayedMessages.map((msg) => (
+              {(() => {
+                const chatBoldTerms = collectBoldTerms(displayedMessages);
+                return displayedMessages.map((msg) => (
                 <div
                   key={msg.id}
                   className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}
@@ -1132,7 +1178,7 @@ export default function App() {
                         )}
 
                         {msg.content ? (
-                          renderMessageContent(msg.content)
+                          renderMessageContent(msg.content, chatBoldTerms)
                         ) : msg.isStreaming ? (
                           <p className="flex items-center gap-1.5 text-xs text-[#8b858d]">
                             <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1184,7 +1230,8 @@ export default function App() {
                     </div>
                   )}
                 </div>
-              ))}
+                ));
+              })()}
               <div ref={threadEndRef} />
             </div>
           </div>
