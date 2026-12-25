@@ -225,7 +225,10 @@ function renderMessageContent(text: string, boldTerms: string[] = []): ReactNode
 function ToolTraceToggle({ tools }: { tools: ToolTraceItem[] }) {
   const [open, setOpen] = useState(false);
   const runningTool = [...tools].reverse().find((t) => t.status === "running");
-  const errorCount = tools.filter((t) => t.status === "error").length;
+  const isConfirmWait = (t: ToolTraceItem) =>
+    t.status === "error" && (t.summary?.startsWith("Blocked: waiting for user confirmation") ?? false);
+  const confirmWaitCount = tools.filter(isConfirmWait).length;
+  const errorCount = tools.filter((t) => t.status === "error" && !isConfirmWait(t)).length;
 
   return (
     <div className="mb-2">
@@ -244,12 +247,15 @@ function ToolTraceToggle({ tools }: { tools: ToolTraceItem[] }) {
           <>
             {errorCount > 0 ? (
               <XCircle className="h-3 w-3 text-amber-600" />
+            ) : confirmWaitCount > 0 ? (
+              <AlertTriangle className="h-3 w-3 text-amber-600" />
             ) : (
               <CheckCircle2 className="h-3 w-3 text-emerald-600" />
             )}
             <span>
               Used {tools.length} {tools.length === 1 ? "tool" : "tools"}
               {errorCount > 0 ? ` · ${errorCount} blocked` : ""}
+              {confirmWaitCount > 0 ? " · awaiting confirmation" : ""}
             </span>
           </>
         )}
@@ -261,28 +267,39 @@ function ToolTraceToggle({ tools }: { tools: ToolTraceItem[] }) {
 
       {open && (
         <div className="mt-1.5 flex flex-col gap-1 rounded-xl border border-black/8 bg-black/[0.025] p-2">
-          {tools.map((t) => (
-            <div
-              key={t.id}
-              className={`flex items-start gap-1.5 text-[11.5px] leading-snug ${
-                t.status === "running"
-                  ? "text-[#5e5962]"
-                  : t.status === "ok"
-                    ? "text-emerald-700"
-                    : "text-red-700"
-              }`}
-            >
-              <span className="mt-0.5 shrink-0">
-                {t.status === "running" && <Loader2 className="h-3 w-3 animate-spin" />}
-                {t.status === "ok" && <CheckCircle2 className="h-3 w-3" />}
-                {t.status === "error" && <XCircle className="h-3 w-3" />}
-              </span>
-              <span className="min-w-0">
-                <span className="font-semibold">{t.name}</span>
-                {t.summary && <span className="text-[#5e5962]"> · {t.summary}</span>}
-              </span>
-            </div>
-          ))}
+          {tools.map((t) => {
+            const waiting = isConfirmWait(t);
+            return (
+              <div
+                key={t.id}
+                className={`flex items-start gap-1.5 text-[11.5px] leading-snug ${
+                  t.status === "running"
+                    ? "text-[#5e5962]"
+                    : t.status === "ok"
+                      ? "text-emerald-700"
+                      : waiting
+                        ? "text-amber-700"
+                        : "text-red-700"
+                }`}
+              >
+                <span className="mt-0.5 shrink-0">
+                  {t.status === "running" && <Loader2 className="h-3 w-3 animate-spin" />}
+                  {t.status === "ok" && <CheckCircle2 className="h-3 w-3" />}
+                  {t.status === "error" && waiting && <AlertTriangle className="h-3 w-3" />}
+                  {t.status === "error" && !waiting && <XCircle className="h-3 w-3" />}
+                </span>
+                <span className="min-w-0">
+                  <span className="font-semibold">{t.name}</span>
+                  {t.summary && (
+                    <span className="text-[#5e5962]">
+                      {" "}
+                      · {waiting ? "Waiting for your confirmation" : t.summary}
+                    </span>
+                  )}
+                </span>
+              </div>
+            );
+          })}
         </div>
       )}
     </div>
