@@ -3,36 +3,33 @@
 ## High-Level System Diagram
 
 ```mermaid
-flowchart LR
-    U["User / Browser"] -->|"HTTPS + Bearer token<br/>Chat & Order SSE"| FE["React 19 + Vite Web App<br/>(Render Static Site)"]
-    Ext["External MCP Client<br/>(Claude / Cursor / Inspector)"] -->|"Streamable HTTP /mcp<br/>Bearer token"| API
-
-    subgraph API["FastAPI Modular Monolith (Render Free Web Service)"]
-        REST["REST Routers<br/>/api/auth, /api/profile,<br/>/api/restaurants, /api/cart,<br/>/api/orders (+ /events SSE),<br/>/api/voice, /api/chat"]
-        MCP["MCP Server (/mcp)<br/>SDK v2 MCPServer<br/>Exact 8 tools + User snapshot"]
-        AGENT["Genie Agent (LangGraph)<br/>guard.py + parallel read-only tools<br/>turn-scoped replies"]
-        POOL["MCPSessionPool<br/>1 lazy session per turn<br/>dedicated owner asyncio.Task"]
-        ROUTER["LLM Router (llm_router.py)<br/>max_retries=0, cooldowns,<br/>reasoning stripping"]
-        SVC["Domain Services<br/>auth, profile, catalog,<br/>cart, orders, safety, voice"]
-        REPO["Repositories<br/>SQLAlchemy 2 + history_repository"]
-
-        AGENT --> ROUTER
-        AGENT --> POOL
-        POOL -->|"Streamable HTTP /mcp<br/>user Bearer token"| MCP
-        REST --> SVC
-        MCP --> SVC
-        SVC --> REPO
+flowchart TB
+    subgraph CLIENTS["Who Uses Twiggy Genie"]
+        U["Web User<br/>(React Chat Website)"]
+        EXT["Outside AI<br/>(Claude / Cursor / Inspector)"]
     end
 
-    ROUTER -->|"1. Primary"| GROQ1["Groq<br/>openai/gpt-oss-120b"]
-    ROUTER -->|"2. Fallback"| GEM["Gemini<br/>gemini-3.1-flash-lite<br/>(thought_signature preserved)"]
-    ROUTER -->|"3. Fallback"| CF["Cloudflare Workers AI<br/>@cf/zai-org/glm-4.7-flash"]
-    ROUTER -->|"4. Fallback"| GROQ2["Groq<br/>openai/gpt-oss-20b"]
+    subgraph CORE["Three Core Parts (Same Backend, Same Rules)"]
+        GENIE["3. Genie<br/>LangGraph AI Agent + Streaming UI"]
+        MCP["2. MCP Server (/mcp)<br/>Exact 8 Tools · Per-User Token"]
+        API["1. Commerce API<br/>FastAPI · Restaurants, Carts, Orders, Simulator"]
+    end
 
-    REPO --> DB["PostgreSQL (NeonDB)<br/>Alembic 0001 + 0002"]
-    REST -.->|"Optional STT/TTS"| SARVAM["Sarvam AI<br/>saaras:v4 / bulbul:v4-flash"]
-    AGENT -.->|"Optional tracing"| LS["LangSmith"]
+    ROUTER["4-Model Router<br/>Groq 120b → Gemini → Cloudflare → Groq 20b"]
+    SAFETY["Safety Rules in Code (Not Only Prompt)<br/>Diet & Allergy Checks · Single-Use Confirm ID<br/>Double Yes Above ₹2,000 · No Hidden Menu Text"]
+    DB[("PostgreSQL (NeonDB)<br/>Users, Menus, Carts, Orders, History")]
+
+    U --> GENIE
+    GENIE --> ROUTER
+    GENIE -->|"Uses the same 8 tools"| MCP
+    EXT -->|"Bearer Token"| MCP
+    U -.->|"REST & Live Order SSE"| API
+    MCP --> API
+    API --> SAFETY
+    SAFETY --> DB
 ```
+
+> **Optional integrations:** Sarvam AI (voice STT/TTS) and LangSmith (agent tracing). All detailed flows (sequence diagram, LLM retry rules, and ER schema) are below.
 
 ## Modular Monolith Layering
 
