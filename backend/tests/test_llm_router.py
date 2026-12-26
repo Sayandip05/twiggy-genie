@@ -157,6 +157,40 @@ async def test_gemini_preserves_thought_signature_and_cloudflare_omits_it() -> N
 
 
 @pytest.mark.asyncio
+async def test_gemini_is_skipped_when_history_has_unsigned_tool_calls() -> None:
+    called: list[str] = []
+
+    async def fake_invoker(spec: ModelSpec, *_args: Any) -> AIMessage:
+        called.append(spec.key)
+        return AIMessage(content="Answered by Cloudflare")
+
+    unsigned_ai = AIMessage(
+        content="",
+        tool_calls=[{"id": "call_groq_1", "name": "search_restaurants", "args": {"query": "dosa"}}],
+    )
+    chain = [
+        ModelSpec(provider="gemini", model="gemini-3.1-flash-lite"),
+        ModelSpec(provider="cloudflare", model="@cf/zai-org/glm-4.7-flash"),
+    ]
+    msg = await invoke_with_fallback(
+        messages=[
+            HumanMessage(content="dosa"),
+            unsigned_ai,
+            ToolMessage(
+                content='{"ok": true}',
+                tool_call_id="call_groq_1",
+                name="search_restaurants",
+            ),
+        ],
+        tool_specs=agent_graph.build_tool_specs(),
+        chain=chain,
+        invoker=fake_invoker,
+    )
+    assert msg.content == "Answered by Cloudflare"
+    assert called == ["cloudflare:@cf/zai-org/glm-4.7-flash"]
+
+
+@pytest.mark.asyncio
 async def test_429_on_groq_main_switches_to_fallback_with_no_sleep() -> None:
     clock = _FakeClock()
     sleeps: list[float] = []

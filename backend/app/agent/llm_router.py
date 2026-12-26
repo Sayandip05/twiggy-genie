@@ -224,6 +224,26 @@ def _classify_error(exc: Exception) -> tuple[str, int | None, float | None]:
     return "other", status, None
 
 
+def _has_unsigned_tool_calls(messages: list[BaseMessage]) -> bool:
+    """True when any prior AIMessage has tool_calls lacking Gemini extra_content signatures."""
+    for msg in messages:
+        if not isinstance(msg, AIMessage):
+            continue
+        raw_tcs = getattr(msg, "tool_calls", None) or []
+        if not raw_tcs:
+            continue
+        extras_map = (getattr(msg, "additional_kwargs", None) or {}).get("tool_call_extras")
+        if not isinstance(extras_map, dict):
+            return True
+        for tc in raw_tcs:
+            if not isinstance(tc, dict) or not tc.get("name"):
+                continue
+            call_id = str(tc.get("id") or "")
+            if call_id not in extras_map:
+                return True
+    return False
+
+
 def _messages_to_openai(
     messages: list[BaseMessage],
     *,
@@ -570,12 +590,18 @@ async def invoke_with_fallback(
             spec, messages, tool_specs, cfg, http_client=cf_http_client
         )
 
+    unsigned_history = _has_unsigned_tool_calls(messages)
+
     async def _run_pass(*, ignore_cooldown: bool) -> tuple[AIMessage | None, bool, float | None]:
         attempted = 0
         rate_limited_count = 0
         min_retry_after: float | None = None
 
         for spec in active_chain:
+            if spec.provider == "gemini" and unsigned_history:
+                _log_call(spec.key, 0, "skipped_unsigned_history")
+                continue
+
             if not ignore_cooldown and is_in_cooldown(spec.key, now=clock_fn()):
                 _log_call(spec.key, 0, "skipped_cooldown")
                 rate_limited_count += 1
