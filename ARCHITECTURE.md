@@ -3,7 +3,7 @@
 ## High-Level System Diagram
 
 ```mermaid
-flowchart TB
+flowchart LR
     subgraph CLIENTS["Who Uses Twiggy Genie"]
         U["Web User<br/>(React Chat Website)"]
         EXT["Outside AI<br/>(Claude / Cursor / Inspector)"]
