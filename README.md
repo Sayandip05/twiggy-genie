@@ -9,7 +9,7 @@ Twiggy Genie consists of three pieces:
 
 ---
 
-## Live Deployment
+## Live Deployment & Test Logins
 
 | Service | URL |
 | --- | --- |
@@ -17,6 +17,13 @@ Twiggy Genie consists of three pieces:
 | **Commerce API (Backend)** | https://twiggy-genie-api-i5z7.onrender.com |
 | **Health Check** | https://twiggy-genie-api-i5z7.onrender.com/health |
 | **Remote MCP Endpoint** | https://twiggy-genie-api-i5z7.onrender.com/mcp *(requires `Authorization: Bearer <token>`; returns `401` without one)* |
+
+### Demo Login (Web App)
+| Field | Value |
+| --- | --- |
+| **Email** | `demo@twiggy.test` |
+| **Password** | `TwiggyDemo@123` |
+| **Profile** | Mumbai · Veg · Peanut allergy · Default budget `₹500` |
 
 > **Note (Render Free tier):** The backend sleeps after ~15 minutes of inactivity. The very first request after sleep can take ~30–50 seconds to wake up. Hit `/health` once before testing if it has been idle.
 

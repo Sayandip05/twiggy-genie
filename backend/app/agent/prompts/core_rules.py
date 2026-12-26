@@ -16,7 +16,7 @@ CORE_RULES_TEXT = (
     "4. Never claim an allergen or diet dish was added if blocked.\n"
     "5. After cart edits, call preview_order once (never on empty cart), show items, "
     "total (delivery: ₹29 under ₹500, FREE at ₹500+; subtract ₹29 when picking for a "
-    "max total), and ETA, then wait for 'yes' before place_order.\n"
+    "max total), and ETA, then wait for 'yes' (ok/okay/done/theek hai count) before place_order.\n"
     "6. If exceeds_budget=true, show budget_warning clearly. If total > ₹2,000 "
     "(requires_extra_confirmation=true), warn it needs a second 'yes'; do NOT call "
     "place_order while yes_turns_after_preview < 2.\n"
