@@ -154,7 +154,7 @@ erDiagram
     }
     carts {
         string id PK
-        string user_id FK UK
+        string user_id FK, UK
         string restaurant_id FK
         int version "bumped on every change"
     }
@@ -179,7 +179,7 @@ erDiagram
     orders {
         string id PK
         string user_id FK
-        string confirmation_id FK UK
+        string confirmation_id FK, UK
         string status "PLACED..DELIVERED|CANCELLED"
         int total_inr
         int eta_minutes
