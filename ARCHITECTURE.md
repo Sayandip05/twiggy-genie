@@ -202,8 +202,8 @@ erDiagram
 2. **Passwords & tokens:** Argon2id passwords; random opaque tokens stored SHA-256 hashed with expiry and instant logout revocation.
 3. **Rate limiting:** Sliding-window DB-backed rate limits (`eval_rate_limits`) protect `/api/eval/token`, `/api/auth/signup`, `/api/auth/login`, `/api/chat/stream`, `/api/orders/{id}/events`, and `/api/voice/*`.
 4. **3-gate safety check:** Diet, allergen (with Hinglish alias normalization + `veg_type="egg"` defense-in-depth), and closed-restaurant rules execute at `add_to_cart`, `preview_order`, **and** `place_order`.
-5. **Single-use `confirmation_id` in DB:** Issued only by `preview_order` with live server-computed prices, bound to `user_id`, `cart_version`, and SHA-256 `cart_hash`, short-lived, single-use (`used_at IS NULL` + `UNIQUE confirmation_id` on `orders`), and invalidated on any cart edit.
-6. **Above ₹2,000 extra confirmation:** Orders strictly above ₹2,000 require `extra_confirmation=true` on the backend/MCP **and** two separate explicit `"yes"` user turns in `agent/guard.py` (ignoring whatever boolean the LLM passes).
+5. **Single-use `confirmation_id` in DB:** Issued only by `preview_order` with live server-computed prices, bound to `user_id`, `cart_version`, and SHA-256 `cart_hash`, short-lived, and invalidated on any cart edit. The confirmation row is read without a row lock (`SELECT`), and the database `UNIQUE` constraint on `orders.confirmation_id` enforces single-use under races: if two parallel calls read it as unused, only one insert succeeds and the second hits `IntegrityError`, rolls back, and returns a clear error.
+6. **Above ₹2,000 extra confirmation:** Orders strictly above ₹2,000 are rejected by `orders/service.py` unless `extra_confirmation=true` is passed. An outside MCP client can send `extra_confirmation=true` on its own; only **Genie** enforces the real two-separate-`"yes"`-turn check in code (`agent/guard.py`), ignoring whatever boolean the LLM passes.
 7. **Genie graph gate:** Inside `tools_node` (`app/agent/guard.py`), `place_order` is blocked unless a preview existed **before** the current user turn and the user's latest reply passes `is_explicit_yes()` (preventing same-turn `preview_order → place_order`).
 8. **Chat history isolation:** `chat_sessions` / `chat_messages` store display-only plain text (`user`/`assistant`), never tool calls or confirmation IDs, and are never fed back into the LLM. Deleting a chat from history never deletes any order.
 9. **Safe error & log hygiene:** `llm_router` logs only model key, HTTP status, elapsed time, and outcome — never API keys, tokens, or Authorization headers.
@@ -212,7 +212,7 @@ erDiagram
 
 | Decision | Chosen | Why |
 | --- | --- | --- |
-| **Database access** | SQLAlchemy 2 + Alembic on NeonDB (not raw SQL) | Atomic confirmation consumption, versioned migrations, fast local SQLite pytest suite. |
+| **Database access** | SQLAlchemy 2 + Alembic on NeonDB (not raw SQL) | Database `UNIQUE` constraint enforcing single-use confirmations, versioned migrations, fast local SQLite pytest suite. |
 | **Auth tokens** | Opaque DB-hashed bearer tokens (not stateless JWT) | Instant logout revocation, zero JWT secret-leak blast radius, per-request revocation check on `/mcp`. |
 | **Order status simulator** | Deterministic elapsed-time progression on read | Survives restarts/cold starts with zero background threads or dropped timers; pushed live via per-tick SSE (`GET /api/orders/{id}/events`). |
 | **Chat history persistence** | Active state in RAM + display-only records in PostgreSQL (`0002`) | Survives refreshes and deploys as read-only history while guaranteeing old transcripts or stale prices can never trigger orders or inject prompts. |

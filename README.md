@@ -106,7 +106,7 @@ twiggy-genie/
 - [x] **M2** Commerce API (cuisine/diet/price/spice/rating/ETA filters, Indian spelling aliases & fuzzy typo fallback, top-3 safe `matching_dishes`, deterministic lifecycle simulator, closed-restaurant blocking)
 - [x] **M3** Remote MCP server (`/mcp`, typed schemas, per-user Bearer auth with verified `User` snapshot reuse, DB-backed single-use `confirmation_id`, `add`/`set`/`remove` actions on `add_to_cart`, max quantity `20`)
 - [x] **M4** Genie agent (multi-turn edits and swaps via `remove` + `add`, one clarifying question, preview + explicit `"yes"` including `"ok"` / `"okay"` / `"done"` / `"theek hai"`, parallel read-only tools, turn-scoped replies)
-- [x] **M5** Guardrails in code (3-gate diet/allergen checks with Hinglish aliases, `> ₹2,000` double confirmation in `orders/service.py` + `agent/guard.py`, non-blocking budget warnings, untrusted description exclusion)
+- [x] **M5** Guardrails in code (3-gate diet/allergen checks with Hinglish aliases, `> ₹2,000` `extra_confirmation=true` check in `orders/service.py` + two-`"yes"`-turn gate in `agent/guard.py` for Genie, non-blocking budget warnings, untrusted description exclusion)
 - [x] **M6** Evals & verification (25-intent eval harness below + 15-check live deployed `/mcp` verification)
 
 ### Good to Have & Bonus
